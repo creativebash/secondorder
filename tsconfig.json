@@ -1,0 +1,25 @@
+{
+  "compilerOptions": {
+    "strict": true,
+    "resolveJsonModule": true,
+    "module": "NodeNext",
+    "target": "ES2023",
+    "skipLibCheck": true,
+    "rewriteRelativeImportExtensions": true,
+    "outDir": "dist",
+    "jsx": "react-jsx",
+    "types": [
+      "node",
+      "vite/client"
+    ]
+  },
+  "include": [
+    "server/src",
+    "shared/src",
+    "tests",
+    "client/src",
+    "vite.config.ts",
+    "scripts/verify-demo.ts",
+    "scripts/smoke-http.ts"
+  ]
+}

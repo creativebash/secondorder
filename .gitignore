@@ -1,0 +1,41 @@
+# Private research, including all local studies, inputs, receipts and logs.
+# The public demo lives in client/src/context-window.json and docs/.
+/data/
+
+# Local settings and credentials
+.env*
+!/.env.example
+.aws/
+.codex/
+.agents/
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Dependencies and generated builds
+node_modules/
+dist/
+.vite/
+coverage/
+*.tsbuildinfo
+__pycache__/
+*.py[cod]
+
+# Local logs, editor state and OS metadata
+*.log
+*.swp
+*.swo
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Private submission drafts and internal project planning
+/private/
+/docs/entry.md
+/docs/voiceover.md
+/AGENTS.md
+/DECISIONS.md
+/IMPLEMENTATION_STATUS.md
+/specs/

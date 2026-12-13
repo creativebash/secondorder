@@ -1,0 +1,63 @@
+{
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "server",
+    "shared"
+  ],
+  "scripts": {
+    "doctor": "node --env-file-if-exists=.env server/src/cli.ts doctor",
+    "smoke:subq": "node --env-file-if-exists=.env server/src/cli.ts smoke",
+    "corpus:build": "node server/src/cli.ts corpus",
+    "test": "node --test --test-isolation=none tests/*.ts",
+    "bench:prepare": "node server/src/eval/prepare.ts",
+    "investigate": "node --env-file=.env server/src/investigate.ts",
+    "typecheck": "tsc --noEmit",
+    "build": "vite build && tsc",
+    "search": "node server/src/search.ts",
+    "adjudicate": "node --env-file=.env server/src/adjudicate.ts",
+    "audit:order1": "node server/src/audit.ts",
+    "repair": "node --env-file=.env server/src/repair.ts",
+    "inspect:repair": "node server/src/inspect-repair.ts",
+    "report:rejected": "node server/src/inconclusive.ts",
+    "experiment": "node --env-file=.env server/src/experiment.ts",
+    "experiment:scale": "node --env-file=.env server/src/scale.ts",
+    "experiment:scale-prepare": "node --env-file-if-exists=.env server/src/scale-plan.ts",
+    "experiment:scale-eval": "node --env-file-if-exists=.env server/src/scale-eval.ts",
+    "repair:linked": "node --env-file=.env server/src/linked-repair.ts",
+    "compare:extraction": "node server/src/compare-extraction.ts",
+    "external": "node server/src/external.ts",
+    "report": "node server/src/report.ts",
+    "eval:control": "node --env-file=.env server/src/eval/control.ts",
+    "eval": "node --env-file-if-exists=.env server/src/eval/run.ts",
+    "eval:report": "node server/src/eval/report.ts",
+    "eval:export": "node server/src/eval/export.ts",
+    "demo:verify": "node scripts/verify-demo.ts",
+    "smoke:http": "node scripts/smoke-http.ts",
+    "predev": "node scripts/ensure-deps.mjs",
+    "dev": "concurrently -k \"node server/src/index.ts --workspace\" \"vite --host 127.0.0.1\"",
+    "start": "node dist/server/src/index.js"
+  },
+  "dependencies": {
+    "@hono/node-server": "1.19.19",
+    "@vitejs/plugin-react": "4.7.0",
+    "autoprefixer": "10.7.1",
+    "fast-xml-parser": "5.12.1",
+    "hono": "4.13.24",
+    "lucide-react": "0.468.0",
+    "openai": "6.49.0",
+    "postcss": "8.5.35",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "tailwindcss": "3.4.19",
+    "vite": "6.4.6",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.5",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "concurrently": "9.2.5",
+    "typescript": "5.9.3"
+  }
+}
