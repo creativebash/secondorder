@@ -1,4 +1,4 @@
-import {Workspace} from './Workspace.tsx'
+import {Header,Workspace} from './Workspace.tsx'
 import React,{useEffect,useState}from'react'
 import{createRoot}from'react-dom/client'
 import './style.css'
@@ -8,54 +8,43 @@ type Study={
  checks?:{title:string;document:string;page:number;reason:string;compare:string;comparePage:number;source:string}[]
  comparison?:{title:string;intro:string;arms:string[][];limit:string}
 }
-import {Feature,Showcase} from './Showcase.tsx'
+import {Home,Showcase} from './Showcase.tsx'
 function App(){
  const [route,setRoute]=useState(location.hash)
- const [local,setLocal]=useState(false)
- const [privateRows,rows]=useState<{id:string,title:string,finished:boolean}[]>([])
- useEffect(()=>{if(local&&!route.startsWith('#/workspace'))fetch('/api/workspace').then(r=>r.json()).then(x=>rows(x.studies.filter((s:any)=>s.finished))).catch(()=>rows([]))},[local,route])
-
-
- const [studies,setStudies]=useState<(Study&{id:string})[]>([])
- const [status,setStatus]=useState('loading')
+ const [workspace,setLocal]=useState<boolean>()
+ const local=!!workspace
+ const id=route.split('/')[1]
  useEffect(()=>{
   fetch('/api/health').then(r=>r.json()).then(d=>setLocal(!!d.workspace)).catch(()=>{})
-  fetch('/api/studies',{cache:'no-store'}).then(async response=>{
-   if(!response.ok)throw Error()
-   const rows=await response.json()
-   if(!Array.isArray(rows))throw Error()
-   setStudies(rows)
-   setStatus('ready')
-  }).catch(()=>setStatus('error'))
- },[])
-
- const [query,search]=useState('')
- useEffect(()=>{
   const change=()=>{setRoute(location.hash);window.scrollTo(0,0)}
   window.addEventListener('hashchange',change)
   return ()=>window.removeEventListener('hashchange',change)
  },[])
- const id=route ? route.split('/')[1] : 'context-window'
- if(local&&id==='workspace')return <Workspace initial={/^[a-f0-9-]{36}$/.test(route.split('/')[2])?route.split('/')[2]:undefined} key={route}/>
- const study=studies.find(s=>s.id===id)
- const matches=studies.filter(s=>[s.title,s.summary,s.review,s.id,s.verdict].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
+ useEffect(()=>{
+  if(id==='library'){history.replaceState(null,'','#/context-window');setRoute(location.hash)}
+ },[id])
+ if(local&&id==='workspace')return <Workspace activityLink={route.split('/')[3]==='activity'} newStudy={route==='#/workspace/new'} initial={/^[a-f0-9-]{36}$/.test(route.split('/')[2])?route.split('/')[2]:undefined} key={route}/>
+ const page=id==='library'?'context-window':id
+ if(page&&page!=='context-window'&&page!=='workspace')return <SavedReport key={page} id={page} local={local}/>
  return <div className="shell">
- <header className="topbar"><a className="brand" href="#/"><b>S</b> SecondOrder</a>
- <nav><a href="#/">{study||id==='context-window'?'← Study library':'Study library'}</a>
- {local&&<a href="#/workspace">Local workspace →</a>}</nav>
- <span className="recorded">{study?.review||'Recorded studies'}</span></header>
- {id==='context-window'?<Showcase/>:!study?<div className="study library">
- <div className="eyebrow">SECONDORDER / RESEARCH ARCHIVE</div><h1>Study library</h1>
- <Feature/>
- {privateRows.length>0&&<><h2>Completed on this device</h2>{privateRows.map(r=><a className="source" key={r.id} href={'#/workspace/'+r.id}>{r.title} →</a>)}</>}
- {id&&status==="ready"&&<p>That study could not be found.</p>}
- {status==='loading'?<p>Loading studies…</p>:status==='error'?<p role="alert">Could not load the library. <button onClick={()=>location.reload()}>Retry</button></p>:studies.length===0?null:<><input type="search" aria-label="Search studies" placeholder="Search questions, topics or review status" value={query} onChange={e=>search(e.target.value)}/>
- <p>{matches.length} of {studies.length} studies</p>
- <div className="shelves">{matches.map(s=><a key={s.id} href={'#/'+s.id}>
- <small>{s.papers} papers · {s.review}</small><h2>{s.title}</h2><p>{s.summary}</p>
- <strong>{s.verdict}　·　Open study →</strong></a>)}</div>
- {!matches.length&&<button onClick={()=>search('')}>Clear search</button>}</>}
- </div>:<StudyReport key={id} study={study}/>}
+  <Header local={local} page={page}/>
+  {!page?<Home local={local}/>:page==='context-window'?<Showcase/>:<p className="study">{workspace===undefined?'Opening workspace…':'Local workspace required.'}</p>}
+ </div>
+}
+
+function SavedReport({id,local}:{id:string;local:boolean}){
+ const [study,setStudy]=useState<Study&{id:string}>()
+ const [message,setMessage]=useState('Loading study…')
+ useEffect(()=>{
+  fetch('/api/studies/'+encodeURIComponent(id),{cache:'no-store'}).then(async response=>{
+   if(response.status===404)return setMessage('That study could not be found.')
+   if(!response.ok)throw Error()
+   setStudy(await response.json())
+  }).catch(()=>setMessage('Could not load this study. Please reload to try again.'))
+ },[id])
+ return <div className="shell">
+  <Header local={local} review={study?.review}/>
+  {study?<StudyReport study={study}/>:<p className="study">{message}</p>}
  </div>
 }
 function StudyReport({study:s}:{study:Study&{id:string}}){

@@ -1,12 +1,23 @@
 import {progress} from './progress.ts'
 import OpenAI from 'openai'
 import {z} from 'zod'
-import {readFileSync,readdirSync,mkdirSync,rmdirSync} from 'node:fs'
+import {existsSync,readFileSync,readdirSync,mkdirSync,rmSync,statSync} from 'node:fs'
 import {randomUUID} from 'node:crypto'
 import {hash,now,save,stable} from '../../shared/src/core.ts'
 import {pack} from './corpus.ts'
 import {watchForCancellation} from './cancellation.ts'
+import {accessMode,MAX_OUTPUT_TOKENS,MAX_REQUEST_INPUT_TOKENS,REQUEST_TIMEOUT_MS} from './limits.ts'
 export const read=(path:string)=>JSON.parse(readFileSync(path,'utf8'))
+// The frozen snapshot keeps the model's recommendation. An operator choice is
+// stored separately so the frozen file and its digest are never rewritten.
+export function selectedHypothesis(snapshot:{receiptIds?:string[];selectedHypothesisIds:string[];hypotheses:Array<{id:string}>},dir='.'){
+ const fallback=snapshot.selectedHypothesisIds[0]
+ const path=dir+'/choice.json'
+ if(!existsSync(path))return fallback
+ const choice=read(path)
+ if(!snapshot.receiptIds?.includes(choice.runId)||!snapshot.hypotheses.some(h=>h.id===choice.hypothesisId))return fallback
+ return choice.hypothesisId
+}
 export function corpus(key:string){
  if(!/^[a-f0-9]{64}$/.test(key))throw Error('manifest id')
  const {hash:digest,...manifest}=read('data/corpora/'+key+'.json')
@@ -23,14 +34,15 @@ export function format(contract:z.ZodType){
  return JSON.parse(JSON.stringify(z.toJSONSchema(contract,{target:'draft-7'}),(k,v)=>['$schema','pattern','minLength','maxLength','maxItems','minItems'].includes(k)?undefined:v))
 }
 export function preview(stage:string,instructions:string,input:any,contract:z.ZodType,retryOf?:string){
- const model='subq-savant-1.4',schema=format(contract),max_output_tokens=stage==='SMOKE'?2048:stage==='PAPER_SEARCH'?4096:32000
- const request={model,instructions,input:stable(input),reasoning:{effort:'high' as const},max_output_tokens,text:{format:{type:'json_schema' as const,name:stage,strict:true as const,schema}},stream:!retryOf}
+ const model='subq-savant-1.4',schema=format(contract),max_output_tokens=stage==='SMOKE'?2048:['PAPER_SEARCH','QUESTION_REFINEMENT'].includes(stage)?4096:MAX_OUTPUT_TOKENS
+ const effort=stage==='ORDER2'?'max' as const:'high' as const
+ const request={model,instructions,input:stable(input),reasoning:{effort},max_output_tokens,text:{format:{type:'json_schema' as const,name:stage,strict:true as const,schema}},stream:!retryOf}
  const requestBytes=Buffer.byteLength(JSON.stringify(request))
- // Calibrated from the completed 311,171-token Order 1 and 416,153-token
- // Order 2 receipts. Those requests used 0.301–0.305 input tokens per byte.
- // Use 0.4 as a conservative preflight estimate, then record provider usage
+ // Calibrated from the recorded 64-paper Order 2 receipt (1,545,197 tokens)
+ // and the 45-paper Order 1 receipt (1,098,232): 0.301–0.305 tokens per byte.
+ // Use 0.32 as a conservative preflight estimate, then record provider usage
  // as the authoritative count. The factor is a budget guard, not a tokenizer.
- const estimatedInputTokens=Math.ceil(requestBytes*0.4)+2048
+ const estimatedInputTokens=Math.ceil(requestBytes*0.32)+2048
  return {model,schema,max_output_tokens,request,requestBytes,estimatedInputTokens}
 }
 export async function call<T extends z.ZodType>(stage:string,instructions:string,input:any,contract:T,corpusIds:string[],retryOf?:string,repairOf?:string){
@@ -42,14 +54,42 @@ export async function call<T extends z.ZodType>(stage:string,instructions:string
  const priorRequest=read('data/runs/'+retryOf+'/request.json')
  if(prior.status!=='UNKNOWN'||prior.attempt!==1||prior.requestSha256!==hash(priorRequest)||hash({...priorRequest,stream:false})!==hash({...request,stream:false}))throw Error('retry input mismatch')
  }
- const meta={repairOf:repairOf??null,id,model,stage,startedAt,estimatedInputTokens,requestBytes,requestSha256:hash(request),promptSha256:hash(instructions),schemaSha256:hash(schema),corpusIds,includedDocumentIds:[...input.A,...(input.B??[])].map(d=>d.id),reasoningEffort:'high',maxOutputTokens:max_output_tokens,attempt:retryOf?2:1,retryOf:retryOf??null}
- const env=process.env,cap=Number(env.MAX_DAILY_INPUT_TOKENS)
- const session=env.SECONDORDER_LOCAL_SESSION==='1'&&!!env.SECONDORDER_BUDGET_ROOT
- if(!env.SUBQ_API_KEY||(!session&&!(Date.parse(env.FREE_UNTIL||'')>start+720000))||!Number.isSafeInteger(cap)||estimatedInputTokens>3400000)throw Error('preflight')
+ const env=process.env,access=accessMode(env),cap=Number(env.MAX_DAILY_INPUT_TOKENS)
+ const meta={repairOf:repairOf??null,id,model,stage,startedAt,estimatedInputTokens,requestBytes,requestSha256:hash(request),promptSha256:hash(instructions),schemaSha256:hash(schema),corpusIds,includedDocumentIds:[...input.A,...(input.B??[])].map(d=>d.id),reasoningEffort:request.reasoning.effort,maxOutputTokens:max_output_tokens,accessMode:access,attempt:retryOf?2:1,retryOf:retryOf??null}
+ if(!env.SUBQ_API_KEY||(access==='FREE_WINDOW'&&!(Date.parse(env.FREE_UNTIL||'')>start+720000))||!Number.isSafeInteger(cap)||estimatedInputTokens>MAX_REQUEST_INPUT_TOKENS)throw Error('preflight')
  const budget=process.env.SECONDORDER_BUDGET_ROOT||'data'
  mkdirSync(budget+'/reservations',{recursive:true})
- mkdirSync(budget+'/live.lock')
+ const lock=budget+'/live.lock'
+ const owner={pid:process.pid,token:randomUUID(),startedAt:now()}
+ const staleAfter=REQUEST_TIMEOUT_MS+300000
+ const acquireLock=()=>{
+  try{
+   mkdirSync(lock)
+  }catch(error){
+   if((error as NodeJS.ErrnoException).code!=='EEXIST')throw error
+   let stale=false
+   try{
+    const prior=read(lock+'/owner.json'),age=Date.now()-Date.parse(prior.startedAt)
+    stale=!Number.isSafeInteger(prior.pid)||!Number.isFinite(age)||age>staleAfter
+   }catch{
+    try{
+     stale=Date.now()-statSync(lock).mtimeMs>staleAfter
+    }catch{stale=true}
+   }
+   if(!stale)throw Error('busy')
+   rmSync(lock,{recursive:true,force:true})
+   mkdirSync(lock)
+  }
+  save(lock+'/owner.json',owner)
+ }
+ const releaseLock=()=>{
+  try{
+   const current=read(lock+'/owner.json')
+   if(current.token===owner.token)rmSync(lock,{recursive:true,force:true})
+  }catch{}
+ }
  try{
+ acquireLock()
  const entries=readdirSync(budget+'/reservations').map(f=>read(budget+'/reservations/'+f))
  if(stage==='REPAIR'&&(!repairOf||entries.some(e=>e.repairOf===repairOf)))throw Error('repair unavailable')
  if(retryOf&&entries.some(e=>e.retryOf===retryOf))throw Error('retry already reserved')
@@ -62,8 +102,8 @@ export async function call<T extends z.ZodType>(stage:string,instructions:string
  const cancellation=watchForCancellation()
  let terminal:any=null
  try{
- const client=new OpenAI({apiKey:env.SUBQ_API_KEY,baseURL:'https://api.subq.ai/v1',maxRetries:0,timeout:720000,fetchOptions:{redirect:'error'}})
- const signal=AbortSignal.any([AbortSignal.timeout(720000),cancellation.signal])
+ const client=new OpenAI({apiKey:env.SUBQ_API_KEY,baseURL:'https://api.subq.ai/v1',maxRetries:0,timeout:REQUEST_TIMEOUT_MS,fetchOptions:{redirect:'error'}})
+ const signal=AbortSignal.any([AbortSignal.timeout(REQUEST_TIMEOUT_MS),cancellation.signal])
  progress('PROVIDER_REQUEST_STARTED',stage+' · Savant request started',{estimatedInputTokens})
  let preview='',sent=0
  const response=await client.responses.create(request,{signal})
@@ -90,7 +130,10 @@ export async function call<T extends z.ZodType>(stage:string,instructions:string
  const u=terminal.usage
  if(u)receipt.usage={inputTokens:u.input_tokens,outputTokens:u.output_tokens,cachedInputTokens:u.input_tokens_details?.cached_tokens??null,reasoningTokens:u.output_tokens_details?.reasoning_tokens??null}
  receipt.status=terminal.status==='incomplete'?'INCOMPLETE':'FAILED'
- receipt.errorCode='INVALID_RESPONSE'
+ receipt.providerStatus=terminal.status
+ receipt.incompleteReason=terminal.incomplete_details?.reason??null
+ receipt.errorCode=terminal.status==='incomplete'&&receipt.incompleteReason==='max_output_tokens'?'OUTPUT_LIMIT':
+  terminal.status==='incomplete'&&receipt.incompleteReason==='content_filter'?'CONTENT_FILTER':'INVALID_RESPONSE'
  const parts=terminal.output.filter((i:any)=>i.type==='message').flatMap((i:any)=>i.content)
  save('data/runs/'+id+'/answer.json',parts)
  receipt.outputSha256=hash(parts)
@@ -111,8 +154,8 @@ export async function call<T extends z.ZodType>(stage:string,instructions:string
  cancellation.dispose()
  Object.assign(receipt,{endedAt:now(),latencyMs:Date.now()-start})
  save('data/receipts/'+id+'.json',receipt)
- progress('USAGE',stage+' · '+receipt.status,{usage:receipt.usage,errorCode:receipt.errorCode,resultId:id,validationIssues:receipt.validationIssues})
+ progress('USAGE',stage+' · '+receipt.status,{usage:receipt.usage,reasoningEffort:request.reasoning.effort,errorCode:receipt.errorCode,resultId:id,validationIssues:receipt.validationIssues,responseStatus:receipt.providerStatus,incompleteReason:receipt.incompleteReason,maxOutputTokens:receipt.maxOutputTokens})
  console.log(id,receipt.status,receipt.errorCode,receipt.usage)
  }
- }finally{rmdirSync(budget+'/live.lock')}
+ }finally{releaseLock()}
 }

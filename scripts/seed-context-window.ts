@@ -1,5 +1,6 @@
 import {readFileSync,writeFileSync,readdirSync} from 'node:fs'
 import {resolve} from 'node:path'
+import {reviewedOutcome} from '../shared/src/review.ts'
 import {hash} from '../shared/src/core.ts'
 
 const [workspacePath,order1JobId,challengeJobId]=process.argv.slice(2)
@@ -30,7 +31,12 @@ function verifiedJob(jobId:string,stage:string,order:number){
  const result=rows.findLast((e:any)=>e.kind==='COMPLETED')?.result
  const usage=rows.findLast((e:any)=>e.kind==='USAGE')
  if(job.stage!==stage||job.order!==order||!result||usage?.message?.split(' · ').at(-1)!=='COMPLETED'||!usage.usage)throw Error('expected completed '+stage+' job with actual usage')
- return {job,result,usage:usage.usage,receiptId:usage.resultId}
+ const receipt=read('data/receipts/'+usage.resultId+'.json')
+ const run='data/runs/'+receipt.id+'/'
+ if(receipt.id!==usage.resultId||receipt.status!=='COMPLETED'||receipt.stage!=='ORDER'+order||
+    hash(receipt.usage)!==hash(usage.usage)||hash(read(run+'answer.json'))!==receipt.outputSha256||
+    hash(read(run+'request.json'))!==receipt.requestSha256)throw Error('receipt mismatch '+stage)
+ return {job,result,receipt,receiptId:usage.resultId}
 }
 
 const draft=read('draft.json')
@@ -41,46 +47,50 @@ const {hash:digest,...order1}=snapshot
 if(hash(order1)!==digest||dossier.digest!==digest||snapshot.question!==draft.question||!dossier.receiptIds.includes(b.receiptId))throw Error('frozen snapshot integrity mismatch')
 const primary=manifestCorpus(snapshot.corpusId)
 const external=manifestCorpus(dossier.b)
-if(digest!=='6aa7e3f91fee4eceda0cc1112adb9c01fea6433cfd985bc089f250bedb8c3a96' || dossier.b!=='b3ad5ab736a0dedec12f46729d059b52f93601b08d73370fc266a69924e22dc1')throw Error('Editorial notes apply only to the recorded context study')
-if(primary.length!==a.job.selection.length||external.length!==b.job.selection.length)throw Error('job selection does not match frozen corpora')
+if(digest!=='a5871a416e89d0b170c3e7d08578f7cf1527b2bdca80325e3595a633c50e543c'||dossier.b!=='73eacaffb725fe5645cf1db6b1b6b4e5a38e118be0d6976a3d91a80017504b01')throw Error('These review notes apply only to the frozen 129-paper study')
 const papers=[...primary,...external]
-const byId=new Map(papers.map((paper:any)=>[paper.id,paper]))
-const edgeMap=new Map((b.result.revision.evidence??[]).map((edge:any)=>[edge.observationId,edge]))
-const findingFor=new Map<string,string>()
-for(const finding of snapshot.hypotheses)for(const id of finding.evidence.map((e:any)=>e.observationId))findingFor.set(id,finding.id)
-const evidence=(b.result.evidence??[]).map((item:any)=>{
- const paper=byId.get(String(item.paper).replace(/^arxiv:/,''))
- if(!paper||!Number.isInteger(item.page)||item.page<1)throw Error('evidence source missing from frozen corpora '+item.id)
- const edge:any=edgeMap.get(item.id)
- const statement=item.statement
- if(!statement)throw Error('missing reviewed public paraphrase for '+item.id)
- return {id:item.id,stage:item.id.startsWith('O2-')?'ORDER2':'ORDER1',statement,paper:paper.id,page:item.page,title:paper.title,url:paper.url,integrity:item.integrity,findingId:findingFor.get(item.id)??snapshot.selectedHypothesisIds.find((id:string)=>id===b.result.revision.hypothesisId)??'',relation:edge?.relation??'UNTESTED',rationale:edge?.rationale??''}
+for(const [run,selection,collection] of [[a,primary,primary],[b,external,papers]] as const){
+ if(hash(selection.map((p:any)=>p.id))!==hash(run.job.selection)||
+    hash(collection.map((p:any)=>'arxiv:'+p.id))!==hash(run.receipt.includedDocumentIds))throw Error('paper order mismatch')
+}
+const revision=dossier.revisions[0]
+const chosen=snapshot.hypotheses.find((h:any)=>h.id===revision.hypothesisId)
+if(!chosen||hash(revision)!==hash(b.result.revision)||hash(dossier.comparisons[0])!==hash(b.result.comparison))throw Error('challenge mismatch')
+const review=reviewedOutcome({...b.result,originalEvidence:chosen.evidence,falsificationCriteria:chosen.falsificationCriteria})
+if(review.assessment!=='INCONCLUSIVE'||review.comparability!=='CONDITIONAL'||!review.nextTest)throw Error('Review the demo interpretation before exporting')
+const findings=snapshot.hypotheses.map((h:any)=>({id:h.id,title:h.title,claim:h.claim,selected:h.id===chosen.id,evidenceIds:h.evidence.map((e:any)=>e.observationId)}))
+const evidence=[...snapshot.observations,...dossier.observations].map(o=>{
+ const isExternal=o.id.startsWith('O2-')
+ const finding=isExternal?chosen:snapshot.hypotheses.find((h:any)=>h.evidence.some((e:any)=>e.observationId===o.id))
+ const edge=(isExternal?revision:finding).evidence.find((e:any)=>e.observationId===o.id)
+ const anchor=o.anchors[0]
+ const paper=(isExternal?external:primary).find((p:any)=>'arxiv:'+p.id===anchor.documentId)
+ if(!edge||!paper||o.anchors.length!==1||o.integrity!=='GROUNDED'||!Number.isInteger(anchor.page)||anchor.page<1||anchor.page>paper.pages)throw Error('Unverified observation '+o.id)
+ return {id:o.id,stage:isExternal?'ORDER2':'ORDER1',statement:o.statement,paper:paper.id,page:anchor.page,title:paper.title,url:paper.url,integrity:anchor.textIntegrity,findingId:finding.id,relation:edge.relation,rationale:edge.rationale}
 })
-const findings=snapshot.hypotheses.map((h:any)=>({id:h.id,title:h.title,claim:h.claim,selected:snapshot.selectedHypothesisIds.includes(h.id),evidenceIds:h.evidence.map((e:any)=>e.observationId)}))
-const calls=[
- {stage:'ORDER1',model:'subq-savant-1.4',papers:primary.length,inputTokens:a.usage.inputTokens,outputTokens:a.usage.outputTokens},
- {stage:'ORDER2',model:'subq-savant-1.4',papers:primary.length+external.length,inputTokens:b.usage.inputTokens,outputTokens:b.usage.outputTokens}
-]
+const calls=[a,b].map(({receipt:r})=>({
+ stage:r.stage,model:r.model,papers:r.includedDocumentIds.length,inputTokens:r.usage.inputTokens,outputTokens:r.usage.outputTokens,
+ startedAt:r.startedAt,endedAt:r.endedAt,reasoningEffort:r.reasoningEffort,promptSha256:r.promptSha256,schemaSha256:r.schemaSha256
+}))
 const sample={
- title:draft.title,question:draft.question.endsWith('?')?draft.question:draft.question+'?',summary:'Savant proposed that advertised context length can exceed reliable use. The external challenge supported evidence-position effects but did not directly settle the length claim. A missing source anchor and mismatched study conditions leave the review inconclusive.',
- assessment:b.result.revision.status,proposedStatus:b.result.revision.proposedStatus,comparison:b.result.comparison.status,
- reviewReasons:b.result.revision.validationReasons,comparisonExplanation:'Order 1 drew on length-generalization, long-context retrieval and RAG-depth studies. Order 2’s two anchored papers concern position bias and evidence separation in multi-hop QA. The tasks, models, interventions and metrics are not matched, so the challenge offers related context-use evidence but does not settle whether advertised context length overstates reliable use.',
+ title:snapshot.question,question:snapshot.question,summary:review.summary,
+ assessment:review.assessment,proposedStatus:revision.proposedStatus,comparison:review.comparability,
+ reviewReasons:review.warnings,comparisonExplanation:'The original study measured the middle penalty at different fractions of each model’s context window. The challenge papers used different tasks and reported absolute lengths or evidence positions. They do not establish whether that penalty peaks before or after the halfway point.',
  findings,evidence,papers,calls,
  pages:papers.reduce((n:number,p:any)=>n+p.pages,0),
- nextTest:{question:'How do accuracy and evidence recall change as total input grows and evidence moves across positions, documents and distractor densities?',setup:'Preregister a matched benchmark using fixed model checkpoints, tokenizers, decoding settings and task sets. Sweep input length from short context to each model’s claimed limit; factorially vary evidence position (edge, middle), cross-document separation and distractor density. Include retrieval-recall and answer-accuracy measures, no-retrieval and oracle controls, and report per-task uncertainty.',controlledVariables:['same checkpoint, tokenizer and decoding settings within each model','same questions and evidence across context-length and position conditions','equal token budgets for position permutations','retrieval recall reported separately from answer accuracy'],outcomeThatChangesVerdict:'A reproducible accuracy decline as length increases would support a limit between nominal and reliable context. Stable performance through the claimed window, with no position or separation effect beyond the short-context baseline, would count against the selected claim.'},
+ nextTest:{question:revision.nextTest.question,setup:review.nextTest},
  audit:{
-  proposedCounterexample:'The challenge rationale invokes a Context Recycling study as a counterexample to the length-overstatement claim.',
-  finding:'The saved Order 2 evidence ledger contains no citation anchor for that assertion. The two anchored external observations concern position bias and separation between evidence documents.',
-  disposition:'Exclude the unanchored assertion from the evidential basis. The final review remains INCONCLUSIVE.',
-  secondaryFinding:'The second finding concerns where evidence appears and how far apart it is. Only the length claim was selected for challenge.'
+  finding:'The challenge cites two observations about evidence position and one about accuracy at 40K tokens. None measures how the middle penalty changes across fractions of the same model’s window.',
+  disposition:'The only observation labeled as a contradiction in the challenge came from Order 1. All three external observations were labeled as supporting evidence.',
+  secondaryFinding:'The second finding concerns competition between relevant evidence and distractors. It was outside the selected challenge.'
  },
  limitations:[
-  'The cited papers use different models, tasks, tokenizers and input-length ranges. This literature synthesis cannot isolate the effect of context length.',
-  'Order 2 selected 19 external papers, but its completed result cites two external observations.',
-  'The second finding was not independently challenged.',
-  'This study does not run a controlled benchmark of the model’s context window or compare answer accuracy against a retrieval baseline.'
+  'The selected papers cover different models and tasks. They cannot establish a universal usable context percentage.',
+  'The challenge read 29 additional papers and cited three external observations.',
+  'This literature review did not run a controlled context benchmark. Human review is pending.'
  ],
- recordedAt:b.job.created
+ attemptNote:'An earlier Order 2 request ended with a transport error and unknown usage. A second attempt stopped before dispatch. The completed retry produced this report.',
+ recordedAt:b.receipt.endedAt
 }
 writeFileSync(resolve('client/src/context-window.json'),JSON.stringify(sample,null,2)+'\n')
 console.log(JSON.stringify({primary:primary.length,external:external.length,papers:papers.length,pages:sample.pages,calls:calls.map(c=>({stage:c.stage,papers:c.papers,inputTokens:c.inputTokens}))}))

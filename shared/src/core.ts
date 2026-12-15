@@ -1,5 +1,5 @@
 import {createHash,randomUUID} from 'node:crypto'
-import {mkdirSync,writeFileSync,linkSync,unlinkSync} from 'node:fs'
+import {mkdirSync,writeFileSync,linkSync,unlinkSync,renameSync} from 'node:fs'
 import {dirname} from 'node:path'
 export const now=()=>new Date().toISOString()
 export function stable(x:unknown):string{
@@ -14,4 +14,10 @@ export function save(path:string,x:unknown){
  const tmp=path+'.'+randomUUID()
  writeFileSync(tmp,stable(x)+'\n',{mode:0o600,flag:'wx'})
  try{linkSync(tmp,path)}finally{unlinkSync(tmp)}
+}
+export function replace(path:string,x:unknown){
+ mkdirSync(dirname(path),{recursive:true,mode:0o700})
+ const tmp=path+'.'+randomUUID()
+ writeFileSync(tmp,stable(x)+'\n',{mode:0o600,flag:'wx'})
+ renameSync(tmp,path)
 }

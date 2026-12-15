@@ -1,3 +1,4 @@
+import {studySummary} from '../../shared/src/review.ts'
 import {work} from './papers.ts'
 import {fork,type ChildProcess} from 'node:child_process'
 import {existsSync,readdirSync,readFileSync,rmSync,mkdirSync} from 'node:fs'
@@ -7,12 +8,13 @@ import {Hono} from 'hono'
 import {bodyLimit} from 'hono/body-limit'
 import {streamSSE} from 'hono/streaming'
 import {z} from 'zod'
-import {save,now,hash,stable} from '../../shared/src/core.ts'
+import {replace,save,now,hash,stable} from '../../shared/src/core.ts'
+import {MAX_EXTERNAL_PAPERS,MAX_OUTPUT_TOKENS,MAX_PRIMARY_PAPERS,MAX_REQUEST_INPUT_TOKENS} from './limits.ts'
 
 const uuid=z.uuid()
 const paper=z.string().regex(/^\d{4}\.\d{4,5}v[1-9]\d{0,3}$/)
-const draft=z.strictObject({title:z.string().trim().min(1).max(180),question:z.string().trim().min(1).max(2000),papers:z.array(paper).max(50).default([])})
-const command=z.strictObject({studyId:uuid,stage:z.enum(['search','suggest','prepare','discover','challenge']),terms:z.string().trim().regex(/^[a-zA-Z0-9][a-zA-Z0-9 -]{1,119}$/).optional(),selection:z.array(paper).max(50).default([])})
+const draft=z.strictObject({title:z.string().trim().min(1).max(180),question:z.string().trim().min(1).max(2000),papers:z.array(paper).max(MAX_PRIMARY_PAPERS).default([])})
+const command=z.strictObject({studyId:uuid,stage:z.enum(['search','suggest','refine','prepare','discover','challenge']),terms:z.string().trim().regex(/^[a-zA-Z0-9][a-zA-Z0-9 -]{1,119}$/).optional(),selection:z.array(paper).max(MAX_PRIMARY_PAPERS).default([]),prepareMode:z.enum(['append','recheck']).optional()})
 const read=(path:string)=>JSON.parse(readFileSync(path,'utf8'))
 const dirs=(path:string)=>existsSync(path)?readdirSync(path,{withFileTypes:true}).filter(d=>d.isDirectory()&&uuid.safeParse(d.name).success).map(d=>d.name):[]
 const terminal=new Set(['COMPLETED','FAILED','CANCELLED','INTERRUPTED'])
@@ -50,10 +52,46 @@ export function workspace(root=resolve('data/workspace')){
   if(!terminal.has(events(job).at(-1)?.kind??''))append(job,'INTERRUPTED','Worker interrupted. Provider usage may be unknown. No automatic retry.')
  }
  const state=(id:string)=>{
-  const runs=history(id).map(j=>({...j,events:events(j)}))
+  const runs=history(id).map(j=>({...j,events:events(j).map((event):Event=>{
+   if(event.kind!=='USAGE'||typeof event.resultId!=='string'||!uuid.safeParse(event.resultId).success)return event
+   const receiptPath=root+'/'+id+'/data/receipts/'+event.resultId+'.json'
+   if(!existsSync(receiptPath))return event
+   const receipt=read(receiptPath)
+   const usage=receipt.usage??event.usage
+   const maxOutputTokens=receipt.maxOutputTokens
+   // Older receipts did not persist the provider's incomplete reason. Exact
+   // use of the configured output allowance recovers this known cap failure.
+   const inferredOutputLimit=!receipt.incompleteReason&&
+    receipt.status==='INCOMPLETE'&&typeof usage?.outputTokens==='number'&&
+    typeof maxOutputTokens==='number'&&usage.outputTokens===maxOutputTokens
+   const incompleteReason=receipt.incompleteReason??(inferredOutputLimit?'max_output_tokens':undefined)
+   const responseStatus=receipt.providerStatus??(receipt.status==='INCOMPLETE'?'incomplete':undefined)
+   const errorCode=receipt.errorCode==='INVALID_RESPONSE'&&incompleteReason==='max_output_tokens'?'OUTPUT_LIMIT':event.errorCode
+   return {...event,usage,responseStatus,incompleteReason,incompleteReasonInferred:!!inferredOutputLimit,maxOutputTokens,errorCode}
+  })}))
   const draft=read(root+'/'+id+'/draft.json')
+  const questionRecord=existsSync(root+'/'+id+'/question-history.json')?read(root+'/'+id+'/question-history.json'):null
+  const question=questionRecord?.current??draft.question
   const results=runs.flatMap(r=>r.events.filter(e=>e.kind==='COMPLETED').map(e=>({stage:r.stage,job:r.id,...e.result as any})))
-  const discovery=results.find(r=>r.stage==='discover')
+  const discovery=results.filter(r=>r.stage==='discover').at(-1)
+  const completedDiscovery=runs.filter(r=>r.stage==='discover'&&r.events.at(-1)?.kind==='COMPLETED').at(-1)
+  const discoveryResult=completedDiscovery?.events.at(-1)?.result as {runId?:string}|undefined
+  const discoveryReceiptId=completedDiscovery?.events.filter(e=>e.kind==='USAGE'&&typeof e.resultId==='string').at(-1)?.resultId as string|undefined
+  const frozenRunId=discoveryResult?.runId??discoveryReceiptId
+  const frozenPath=frozenRunId&&uuid.safeParse(frozenRunId).success?root+'/'+id+'/data/runs/'+frozenRunId+'/order1.json':''
+  const frozen=frozenPath&&existsSync(frozenPath)?read(frozenPath):undefined
+  const validationCandidates=frozen?.candidates??[]
+  // Reuse the original evidence roles even when a later model relabelled them.
+  for(const run of runs.filter(r=>r.stage==='challenge')){
+   const event=run.events.at(-1)
+   if(event?.kind!=='COMPLETED')continue
+   const result=event.result as {revision?:{hypothesisId?:string};originalEvidence?:unknown}|undefined
+   if(result?.originalEvidence)continue
+   const hypothesis=frozen?.hypotheses?.find((h:{id:string})=>h.id===result?.revision?.hypothesisId)
+   if(hypothesis?.evidence)run.events[run.events.length-1]={...event,result:{
+    ...result,originalEvidence:hypothesis.evidence,falsificationCriteria:hypothesis.falsificationCriteria
+   }}
+  }
   const order=discovery?2:1
   const current=results.slice(discovery?results.indexOf(discovery):0)
   const prepared=current.filter(r=>r.stage==='prepare').at(-1)
@@ -72,11 +110,38 @@ export function workspace(root=resolve('data/workspace')){
    const usage=e.usage as {inputTokens?:unknown;outputTokens?:unknown}|undefined
    return e.kind==='USAGE'&&e.errorCode==='SCHEMA_VALIDATION'&&typeof usage?.inputTokens==='number'&&typeof usage?.outputTokens==='number'
   })
+  const schemaFailureCount=runs.filter(r=>r.stage===currentStage&&r.events.at(-1)?.kind==='FAILED'&&r.events.some(e=>e.kind==='USAGE'&&e.errorCode==='SCHEMA_VALIDATION')).length
+  const schemaRetryable=!!schemaFailure&&schemaFailureCount<2
+  const latestUsage=latestAttempt?.events.filter(e=>e.kind==='USAGE').at(-1)
+  const usage=latestUsage?.usage as {inputTokens?:unknown;outputTokens?:unknown}|undefined
+  const challengeFailedBeforeDispatch=lastKind==='FAILED'&&latestAttempt?.stage==='challenge'&&
+   !latestAttempt.events.some(e=>e.kind==='PROVIDER_REQUEST_STARTED')
+  const ambiguousChallengeFailure=lastKind==='FAILED'&&latestAttempt?.stage==='challenge'&&
+   !!latestAttempt.events.some(e=>e.kind==='PROVIDER_REQUEST_STARTED')&&latestUsage?.errorCode==='TRANSPORT'&&latestUsage.usage==null
+  const previousOutputLimit=latestUsage?.maxOutputTokens
+  const outputLimitFailure=lastKind==='FAILED'&&latestAttempt?.events.some(e=>e.kind==='PROVIDER_REQUEST_STARTED')&&
+   latestUsage?.responseStatus==='incomplete'&&latestUsage.incompleteReason==='max_output_tokens'&&
+   typeof usage?.inputTokens==='number'&&typeof usage?.outputTokens==='number'&&
+   typeof previousOutputLimit==='number'&&usage.outputTokens===previousOutputLimit&&previousOutputLimit<MAX_OUTPUT_TOKENS
   const dispatched=!!latestAttempt?.events.some(e=>e.kind==='PROVIDER_REQUEST_STARTED')
-  const blocked=!!latestAttempt&&dispatched&&lastKind!=='COMPLETED'&&!schemaFailure
-  const closed=blocked||results.some(r=>r.stage==='challenge')||!!(discovery&&!discovery.findings.some((f:any)=>f.selected))
-  const limit=order===1?50:20
-  return {...draft,papers,runs,order,limit,closed,blocked,retryable:!!schemaFailure,prepared,discovery,options:Array.from(pool.values())}
+  const canRetry=schemaRetryable||!!outputLimitFailure||!!ambiguousChallengeFailure||!!challengeFailedBeforeDispatch
+  const blocked=!!latestAttempt&&dispatched&&lastKind!=='COMPLETED'&&!canRetry
+  const choice=existsSync(root+'/'+id+'/choice.json')?read(root+'/'+id+'/choice.json'):undefined
+  const challengeable=(findingId:string)=>validationCandidates.some((candidate:any)=>candidate.id===findingId&&Array.isArray(candidate.reasons)&&candidate.reasons.length===0)
+  const chosen=discovery?(choice&&choice.runId===frozenRunId&&discovery.findings?.some((f:any)=>f.id===choice.hypothesisId)&&challengeable(choice.hypothesisId)?choice.hypothesisId:discovery.findings?.find((f:any)=>f.selected&&challengeable(f.id))?.id):undefined
+  const findings=discovery?.findings?.map((f:any)=>{
+   const candidate=validationCandidates.find((item:any)=>item.id===f.id)
+   const challengeReasons:string[]=candidate?.reasons??['validation record unavailable']
+   return {...f,selected:f.id===chosen,challengeable:!!candidate&&!challengeReasons.length,challengeReasons}
+  })
+  const noFindings=!!discovery&&!discovery.findings?.length
+  const choiceLocked=results.some(r=>r.stage==='challenge'||(r.stage==='prepare'&&r.order===2))
+  const closed=blocked||results.some(r=>r.stage==='challenge')||noFindings||(!!discovery&&!chosen)
+  const limit=order===1?MAX_PRIMARY_PAPERS:MAX_EXTERNAL_PAPERS
+  return {...draft,question,originalQuestion:draft.question,questionHistory:questionRecord?.versions??[],papers,runs,order,limit,closed,blocked,retryable:canRetry,
+   retryKind:schemaFailure?'SCHEMA_VALIDATION':outputLimitFailure?'OUTPUT_LIMIT':ambiguousChallengeFailure?'TRANSPORT_UNKNOWN':challengeFailedBeforeDispatch?'CHALLENGE_SETUP':undefined,
+   retryInfo:outputLimitFailure?{inputTokens:usage!.inputTokens,outputTokens:usage!.outputTokens,previousOutputLimit,nextOutputLimit:MAX_OUTPUT_TOKENS,incompleteReasonInferred:!!latestUsage?.incompleteReasonInferred}:undefined,
+   prepared,discovery:discovery?{...discovery,runId:frozenRunId,findings}:undefined,chosenHypothesisId:chosen,choiceLocked,options:Array.from(pool.values())}
  }
  api.use('*',async(c,next)=>{
   const host=c.req.header('host')??new URL(c.req.url).host
@@ -92,13 +157,21 @@ export function workspace(root=resolve('data/workspace')){
   session=settings.data
   return c.json({live:true,sessionCap:session.cap})
  })
+ api.patch('/savant',async c=>{
+  if(!session)return c.json({error:'No key is active.'},409)
+  const parsed=z.strictObject({cap:z.number().int().positive()}).safeParse(await c.req.json().catch(()=>null))
+  if(!parsed.success)return c.json({error:'Enter a positive daily token limit.'},422)
+  session={...session,cap:parsed.data.cap}
+  return c.json({live:true,sessionCap:session.cap})
+ })
  api.delete('/savant',c=>{
   session=undefined
   return c.json({live:false,sessionCap:null})
  })
  api.get('/workspace',c=>c.json({live:enabled(),sessionCap:session?.cap,studies:dirs(root).map(id=>{
-  const {title,question,papers}=state(id),j=history(id).at(-1)
-  return {id,title,question,papers,finished:history(id).some(job=>job.stage==='challenge'&&events(job).at(-1)?.kind==='COMPLETED'),status:j?events(j).at(-1)?.kind:'DRAFT'}
+  const study=state(id)
+  const {title,question,papers}=study
+  return {id,title,question,papers,...studySummary(study)}
  })}))
  api.post('/workspace',async c=>{
   const parsed=draft.safeParse(await c.req.json().catch(()=>null))
@@ -112,6 +185,52 @@ export function workspace(root=resolve('data/workspace')){
  api.get('/workspace/:id',c=>{
   const id=c.req.param('id')
   return dirs(root).includes(id)?c.json(state(id)):c.json({error:'Study unavailable'},404)
+ })
+ api.patch('/workspace/:id',async c=>{
+  const id=c.req.param('id')
+  if(!dirs(root).includes(id))return c.json({error:'Study unavailable'},404)
+  if(history(id).length)return c.json({error:'The question is frozen after the first run.'},409)
+  const parsed=z.strictObject({title:z.string().trim().min(1).max(180).optional(),question:z.string().trim().min(1).max(2000).optional()}).safeParse(await c.req.json().catch(()=>null))
+  if(!parsed.success||(!parsed.data.title&&!parsed.data.question))return c.json({error:'Enter a title or question.'},422)
+  const current=read(root+'/'+id+'/draft.json'),next={...current,...parsed.data}
+  replace(root+'/'+id+'/draft.json',next)
+  return c.json(next)
+ })
+ api.post('/workspace/:id/question',async c=>{
+  const id=c.req.param('id')
+  if(!dirs(root).includes(id))return c.json({error:'Study unavailable'},404)
+  if(active&&jobs.get(active.id)?.studyId===id)return c.json({error:'Wait for the current study step to finish before changing the question.'},409)
+  if(history(id).some(j=>['prepare','discover','challenge'].includes(j.stage)))return c.json({error:'The question is frozen after full-text preparation begins.'},409)
+  const parsed=z.strictObject({question:z.string().trim().min(1).max(2000),proposalJobId:uuid.optional(),selection:z.array(paper).max(MAX_PRIMARY_PAPERS).optional()}).safeParse(await c.req.json().catch(()=>null))
+  if(!parsed.success)return c.json({error:'Enter a question up to 2,000 characters.'},422)
+  let proposal:any
+  if(parsed.data.proposalJobId){
+   const run=history(id).find(j=>j.id===parsed.data.proposalJobId&&j.stage==='refine')
+   if(!run)return c.json({error:'That Savant proposal is unavailable.'},422)
+   proposal=events(run).filter(e=>e.kind==='COMPLETED').at(-1)?.result
+   if(!proposal?.proposal||!proposal.question)return c.json({error:'That Savant proposal is unavailable.'},422)
+   if(stable([...run.selection].sort())!==stable([...(parsed.data.selection??[])].sort()))return c.json({error:'The selected papers changed after this proposal. Refine the question again for the current selection.'},409)
+  }
+  const file=root+'/'+id+'/question-history.json'
+  const prior=existsSync(file)?read(file):null
+  const draft=read(root+'/'+id+'/draft.json')
+  const original=prior?.original??draft.question
+  const versions=prior?.versions??[{question:original,source:'ORIGINAL',at:draft.created}]
+  const source=proposal?(parsed.data.question===proposal.question?'SAVANT':'RESEARCHER'):'RESEARCHER'
+  const record={original,current:parsed.data.question,versions:[...versions,{question:parsed.data.question,source,at:now(),...(parsed.data.proposalJobId?{proposalJobId:parsed.data.proposalJobId}:{})}]}
+  replace(file,record)
+  return c.json({question:record.current,originalQuestion:record.original,questionHistory:record.versions})
+ })
+ api.post('/workspace/:id/choice',async c=>{
+  const id=c.req.param('id')
+  if(!dirs(root).includes(id))return c.json({error:'Study unavailable'},404)
+  const study=state(id)
+  if(!study.discovery?.findings?.some((finding:any)=>finding.challengeable))return c.json({error:'No finding passed the source and comparison checks required for a challenge.'},409)
+  const parsed=z.strictObject({hypothesisId:z.string().min(1).max(80)}).safeParse(await c.req.json().catch(()=>null))
+  if(!parsed.success||!study.discovery.findings.some((f:any)=>f.id===parsed.data.hypothesisId&&f.challengeable))return c.json({error:'Choose a finding that passed source and comparison checks.'},422)
+  if(study.choiceLocked)return c.json({error:'The challenge is already under way.'},409)
+  replace(root+'/'+id+'/choice.json',{runId:study.discovery.runId,hypothesisId:parsed.data.hypothesisId,at:now()})
+  return c.json({chosenHypothesisId:parsed.data.hypothesisId})
  })
  api.delete('/workspace/:id',c=>{
   const id=c.req.param('id')
@@ -132,17 +251,26 @@ export function workspace(root=resolve('data/workspace')){
   const study=state(studyId)
   const {order,options,prepared,discovery}=study
   if(study.closed)return c.json({error:'This investigation is closed.'},409)
-  const inference=['discover','challenge','suggest'].includes(stage)
+  const inference=['discover','challenge','suggest','refine'].includes(stage)
   if(inference&&!enabled())return c.json({error:'Live inference disabled'},503)
   if(stage==='search'&&!parsed.data.terms)return c.json({error:'Enter search keywords.'},422)
   if(stage==='prepare'){
    if(!selection.length)selection.push(...(order===1?study.papers:[]))
    if(selection.length<(order===1?2:1)||selection.length>study.limit||new Set(selection.map(work)).size!==selection.length||selection.some(k=>!options.some((c:{id:string})=>c.id===k)))return c.json({error:'Check the number and origin of your selected papers.'},422)
+   if(parsed.data.prepareMode==='append'){
+    if(!prepared?.manifest||!prepared.ready)return c.json({error:'Prepare a complete set before appending papers.'},409)
+    const readyIds=prepared.documents.map((d:any)=>d.id)
+    if(readyIds.some((key:string)=>!selection.includes(key))||selection.length<=readyIds.length)return c.json({error:'Keep the prepared papers selected and choose at least one new paper.'},422)
+   }
+  }
+  if(stage==='refine'){
+   if(order!==1||selection.length<2||selection.length>study.limit||new Set(selection.map(work)).size!==selection.length||selection.some(k=>!options.some((c:any)=>c.id===k)))return c.json({error:'Select 2 or more distinct papers before refining the question.'},422)
+   if(history(studyId).some(j=>['prepare','discover','challenge'].includes(j.stage)))return c.json({error:'Question refinement must happen before full-text preparation.'},409)
   }
   if(stage==='discover'||stage==='challenge'){
-   if(stage!==(order===1?'discover':'challenge')||!prepared||!prepared.ready||prepared.estimatedInputTokens>3400000||stable(selection)!==stable(prepared.documents.map((d:any)=>d.id)))return c.json({error:'Prepare this exact selection first.'},409)
+   if(stage!==(order===1?'discover':'challenge')||!prepared||!prepared.ready||prepared.estimatedInputTokens>MAX_REQUEST_INPUT_TOKENS||stable(selection)!==stable(prepared.documents.map((d:any)=>d.id)))return c.json({error:'Prepare this exact selection first.'},409)
   }
-  const j={id,studyId,stage,selection,fingerprint,created:now(),order,terms:parsed.data.terms??'',manifest:prepared?.manifest??null,discoveryId:discovery?.runId??null}
+  const j={id,studyId,stage,selection,fingerprint,created:now(),order,terms:parsed.data.terms??'',manifest:prepared?.manifest??null,baseManifest:stage==='prepare'&&parsed.data.prepareMode==='append'?prepared?.manifest??null:null,baseRejected:stage==='prepare'&&parsed.data.prepareMode==='append'?prepared?.rejected??[]:[],prepareMode:parsed.data.prepareMode??'recheck',discoveryId:discovery?.runId??null}
   save(path(j)+'/job.json',j)
   jobs.set(id,j)
   append(j,'STAGE','Starting '+stage)

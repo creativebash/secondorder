@@ -98,7 +98,7 @@ test('repair schema mandates a source object without provider array bounds',()=>
  assert.equal(item.properties.primaryAnchor.type,'object')
  assert.deepEqual(item.properties.primaryAnchor.required,['documentId','blockId','quote'])
 })
-import {linked,decodeLinked,instructions as linkedInstructions} from '../server/src/prompts/linked.ts'
+import {linked,linkedWire,decodeLinkedWire,decodeLinked,instructions as linkedInstructions} from '../server/src/prompts/linked.ts'
 import {freeze} from '../server/src/validate.ts'
 import {read} from '../server/src/live.ts'
 import {chdir,cwd} from 'node:process'
@@ -107,6 +107,10 @@ test('nested fixture links sources and condition fields, rejects unsupported val
  const evidence=docs.map((d,i)=>({source:anchor(d.id,d.blocks[0].text),condition:'batch_size',conditionValue:i?'eight':'four',kind:'METHOD',statement:'protocol',lineage:{kind:'UNKNOWN',dataset:null,relatedDocumentIds:[],explanation:'missing'},semanticSupport:'DIRECT',relation:'QUALIFIES',rationale:'different batch'}))
  const value=linked.parse({summary:'fixture',limitations:[],findings:[{title:'fixture',type:'METHODOLOGICAL_CONFLICT',claim:'conditions differ',scope:'fixture',evidence,inference:'batch differs',assumption:'fixed controls',comparability:'INCOMPARABLE',comparisonReason:'batch differs',falsifier:'same batch',uncertainty:'protocol',support:{query:'batch comparison',rationale:'control'},disconfirm:{query:'batch equivalence',rationale:'check'}}]})
  const emptyDataset=structuredClone(value)
+ const wire=linkedWire.parse({...value,findings:[{...value.findings[0],outcomeKind:'DIFFERENCE',
+  evidence:{primary:evidence[0],secondary:evidence[1],additionalOne:null,additionalTwo:null}}]})
+ const decoded=decodeLinked(decodeLinkedWire(wire))
+ assert.equal(decoded.hypotheses[0].outcomeKind,'DIFFERENCE')
  emptyDataset.findings[0].evidence[0].lineage.dataset=''
  const paths:string[]=[]
  const normalized=decodeLinked(linked.parse(emptyDataset),paths)
@@ -168,12 +172,21 @@ import sample from '../client/src/context-window.json' with {type:'json'}
 test('recorded context-window case exposes its audit gap and actual request usage',()=>{
  assert.equal(sample.proposedStatus,'REFUTED')
  assert.equal(sample.assessment,'INCONCLUSIVE')
- assert.equal(sample.papers.length,64)
- assert.equal(sample.papers.filter(p=>p.role==='PRIMARY').length,45)
- assert.equal(sample.papers.filter(p=>p.role==='EXTERNAL').length,19)
- assert.deepEqual(sample.calls.map(c=>c.inputTokens),[1098232,1545197])
- assert.equal(sample.evidence.filter(e=>e.id.startsWith('O2-')).length,2)
- assert.match(sample.audit.finding,/no citation anchor/)
+ assert.equal(sample.papers.length,129)
+ assert.equal(sample.papers.filter(p=>p.role==='PRIMARY').length,100)
+ assert.equal(sample.papers.filter(p=>p.role==='EXTERNAL').length,29)
+ assert.deepEqual(sample.calls.map(c=>c.inputTokens),[2092633,2762886])
+ assert.equal(sample.evidence.filter(e=>e.id.startsWith('O2-')).length,3)
+ assert.equal(sample.comparison,'CONDITIONAL')
+ assert.equal(sample.pages,2628)
+ assert.equal(sample.papers.reduce((sum,p)=>sum+p.pages,0),sample.pages)
+ assert.equal(new Set(sample.papers.map(p=>p.id)).size,129)
+ for(const e of sample.evidence){
+  const paper=sample.papers.find(p=>p.id===e.paper)
+  assert.ok(paper&&e.page>0&&e.page<=paper.pages)
+  assert.equal(paper.role,e.stage==='ORDER1'?'PRIMARY':'EXTERNAL')
+ }
+ assert.equal(sample.evidence.find(e=>e.id==='O1-1-2')?.relation,'SUPPORTS')
  assert.ok(sample.evidence.every(e=>!('quote' in e)))
  assert.deepEqual(reviewReasons({status:'REFUTED',changedBecause:'Matched cases directly contradict the claim.',residualUncertainty:'Other populations remain untested.'},'COMPARABLE'),[])
 })

@@ -1,6 +1,7 @@
 import {read,corpus} from './live.ts'
 import {verify} from './evidence.ts'
 import {hash,save} from '../../shared/src/core.ts'
+import {reviewedOutcome} from '../../shared/src/review.ts'
 import {existsSync,writeFileSync} from 'node:fs'
 const run=process.argv[2]
 if(!/^[a-f0-9-]{36}$/.test(run))throw Error('run ID')
@@ -29,8 +30,14 @@ for(const h of snapshot.hypotheses){
  const rev=dossier.revisions.find((v:any)=>v.hypothesisId===h.id)
  lines.push('## '+h.id+' · '+h.title,'','### Frozen proposal','',h.claim,'',h.scope,'',h.uncertainty,'',...h.falsificationCriteria,'')
  if(rev){
- lines.push('### '+rev.status+' · proposed '+rev.proposedStatus,'',...rev.validationReasons,'',rev.revisedClaim,'',rev.revisedScope,'',rev.changedBecause,'',rev.residualUncertainty,'')
- if(rev.nextTest)lines.push('### Next test','',rev.nextTest.question,rev.nextTest.setup,rev.nextTest.outcomeThatChangesVerdict,'')
+ const review=reviewedOutcome({revision:rev,originalEvidence:h.evidence,falsificationCriteria:h.falsificationCriteria,
+  comparison:dossier.comparisons.find((c:any)=>rev.comparisonIds.includes(c.id)),
+  evidence:observations.flatMap(o=>o.anchors.map((a:any)=>({id:o.id,statement:o.statement,integrity:a.textIntegrity})))})
+ lines.push('### '+review.assessment+' · '+review.comparability,'',review.summary,'',...review.warnings.filter(w=>w!==review.summary),'')
+ for(const pair of review.pairs)lines.push('- '+pair.primaryId+' vs '+pair.observationId+' · '+pair.status+' · '+pair.outcomeKind)
+ if(review.nextTest||rev.nextTest)lines.push('### Next test','',review.nextTest??rev.nextTest.setup,'')
+ lines.push('### Original model proposal · '+rev.proposedStatus,'',rev.revisedClaim,'',rev.revisedScope,'',rev.changedBecause,'',rev.residualUncertainty,'')
+ if(rev.nextTest)lines.push(rev.nextTest.question,rev.nextTest.setup,rev.nextTest.outcomeThatChangesVerdict,'')
  }else lines.push('Outside the selected challenge. No revision was requested.','')
  for(const target of [h,rev].filter(Boolean)){
  lines.push('### '+(target===h?'Discovery':'Revision')+' evidence','')

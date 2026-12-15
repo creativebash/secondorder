@@ -1,19 +1,22 @@
 import {readdirSync,existsSync} from 'node:fs'
 import {acquire} from './acquire.ts'
 import {build,pack} from './corpus.ts'
-import {read,corpus,preview,call} from './live.ts'
-import {instructions,linked} from './prompts/linked.ts'
-import {hash,save} from '../../shared/src/core.ts'
-import {reviewInstructions,verdict} from './prompts/revision.ts'
+import {read,corpus,preview,call,selectedHypothesis} from './live.ts'
+import {instructions,linkedWire} from './prompts/linked.ts'
+import {hash,save,now} from '../../shared/src/core.ts'
+import {checkedInstructions,reviewWire} from './prompts/revision.ts'
 import {findPapers,candidates} from './papers.ts'
 import {paperSearchPrompt,paperSearchSchema} from './paper-search.ts'
+import {questionRefinementPrompt,questionRefinementSchema} from './question-refinement.ts'
 import {progress} from './progress.ts'
 
 const disconnect=()=>process.kill(process.pid,'SIGTERM')
 process.once('disconnect',disconnect)
-const {question,papers}=read('draft.json')
+const {question:originalQuestion,papers}=read('draft.json')
+const question=existsSync('question-history.json')?read('question-history.json').current:originalQuestion
 const jobDir='jobs/'+process.argv[2]
-const {stage,selection,order=1,terms,manifest,discoveryId}=read(jobDir+'/job.json')
+const workerJobId=process.argv[2]
+const {stage,selection,order=1,terms,manifest,discoveryId,baseManifest,baseRejected=[],prepareMode='recheck'}=read(jobDir+'/job.json')
 const discoveryDir='data/runs/'+discoveryId
 const primary=()=>corpus(read(discoveryDir+'/order1.json').corpusId)
 const logs=()=>{
@@ -33,19 +36,31 @@ function display(id:string){
  const dir='data/runs/'+id
  const snapshot=read(dir+'/order1.json')
  const dossier=existsSync(dir+'/dossier.json')?read(dir+'/dossier.json'):null
+ const challenged=dossier&&snapshot.hypotheses.find((h:any)=>h.id===dossier.revisions[0].hypothesisId)
  const observations=[...snapshot.observations,...(dossier?.observations??[])]
  for(const o of observations)progress('VALIDATION',o.id+' · '+o.integrity)
- return {findings:snapshot.hypotheses.map((h:any)=>({id:h.id,title:h.title,claim:h.claim,selected:snapshot.selectedHypothesisIds.includes(h.id)})),
+ return {runId:id,findings:snapshot.hypotheses.map((h:any)=>({id:h.id,title:h.title,claim:h.claim,selected:snapshot.selectedHypothesisIds.includes(h.id)})),
+  ...(challenged?{originalEvidence:challenged.evidence,falsificationCriteria:challenged.falsificationCriteria}:{}),
   evidence:observations.flatMap(o=>o.anchors.map((a:any)=>({id:o.id,statement:o.statement,paper:a.documentId,page:a.page,quote:a.quote,integrity:a.textIntegrity}))),
   comparison:dossier?.comparisons[0]??null,revision:dossier?.revisions[0]??null}
 }
 async function run(){
+ if(stage==='refine'){
+  const selected=selection.map((id:string)=>candidates(logs()).find((paper:any)=>paper.id===id)??{id,title:id,abstract:''})
+  const A=selected.map((paper:any)=>({id:paper.id,title:String(paper.title??paper.id).slice(0,500),abstract:String(paper.abstract??'').slice(0,1800)}))
+  progress('STAGE','Asking Savant to refine the question from selected titles and abstracts.')
+  const response=await call('QUESTION_REFINEMENT',questionRefinementPrompt,{A,question},questionRefinementSchema,selection)
+  const output=response.output
+  if(output.relevantPaperIds.some((id:string)=>!selection.includes(id)))throw Error('Question proposal referenced a paper outside the selection.')
+  progress('VALIDATION','Checked proposed paper references against the selected set.')
+  return {proposal:true,...output}
+ }
  if(stage==='search'||stage==='suggest'){
   const previous=logs()
   let searches=[{query:terms,intent:order===1?'PRIMARY':'ADDITIONAL',rationale:'User keywords'}]
   if(stage==='suggest'){
    const snapshot=order===2?read(discoveryDir+'/order1.json'):null
-   const claim=snapshot?.hypotheses.find((h:any)=>snapshot.selectedHypothesisIds.includes(h.id))?.claim??null
+   const claim=snapshot?snapshot.hypotheses.find((h:any)=>h.id===selectedHypothesis(snapshot))?.claim??null:null
    const previousQueries=Array.from(new Set(previous.map((s:any)=>s.query)))
    const response=await call('PAPER_SEARCH',paperSearchPrompt,{A:[],order,question,claim,previous:previousQueries.slice(-30)},paperSearchSchema,[])
    searches=response.output.queries
@@ -62,11 +77,15 @@ async function run(){
   return {order,candidates:found,queries:searches}
  }
  if(stage==='prepare'){
+  const base=prepareMode==='append'&&baseManifest?corpus(baseManifest):[]
+  const prior=prepareMode==='recheck'&&manifest?corpus(manifest):[]
+  const baseIds=new Set(base.map((d:any)=>d.metadata.id))
+  const additions=selection.filter((key:string)=>!baseIds.has(key))
   const documents=[],rejected:string[]=[]
   const A=order===2?primary():[]
   const known=candidates(logs())
   const normalize=(t:string)=>t.toLowerCase().replace(/[^a-z0-9]/g,'')
-  for(const key of selection){
+  for(const key of additions){
    try{
     progress('STAGE','Checking reuse license · '+key)
     const {html,...metadata}=await acquire(key)
@@ -74,7 +93,7 @@ async function run(){
     const title=tags('citation_title')[0],authors=tags('citation_author')
     const versionPublishedAt=tags('citation_online_date')[0]||tags('citation_date')[0]
     if(!title||!authors.length||!versionPublishedAt)throw Error('metadata')
-    if([...A.map((d:any)=>d.metadata),...documents].some(d=>normalize(d.title)===normalize(title)))throw Error('duplicate title')
+    if([...A.map((d:any)=>d.metadata),...base.map((d:any)=>d.metadata),...documents].some(d=>normalize(d.title)===normalize(title)))throw Error('duplicate title')
     const candidate=known.find((c:any)=>c.id===key)
     if(order===2&&!candidate)throw Error('missing provenance')
     const sharedAuthors=authors.filter(a=>A.some((d:any)=>d.metadata.authors.includes(a)))
@@ -84,25 +103,40 @@ async function run(){
     progress('SOURCE_REJECTED',key+' · '+(error instanceof Error&&error.message.includes('license')?'reuse license unavailable':'could not acquire a distinct, versioned paper'))
    }
   }
-  if(!documents.length)return {order,documents:[],rejected,ready:false}
-  const {id}=await build({role:order===1?'PRIMARY':'EXTERNAL',policy:'Selected eligible versioned papers',extraction:'reading-order',documents})
-  process.exitCode=0
-  const built=read('data/corpora/'+id+'.json')
-  rejected.push(...built.exclusions.map((e:any)=>e.candidateId))
-  const docs=built.orderedDocuments.length?corpus(id):[]
+  let docs:any[]=base,manifestId=baseManifest
+  if(documents.length){
+   const {id}=await build({role:order===1?'PRIMARY':'EXTERNAL',policy:'Selected eligible versioned papers',extraction:'reading-order',documents,maxDocuments:selection.length})
+   process.exitCode=0
+   const built=read('data/corpora/'+id+'.json')
+   rejected.push(...built.exclusions.map((e:any)=>e.candidateId))
+   const added=built.orderedDocuments.length?corpus(id):[]
+   docs=[...base,...added]
+   if(docs.length){
+    const entries=docs.map((d:any)=>({id:d.id,rawSha256:d.rawSha256,canonicalSha256:d.canonicalSha256,source:hash(d),blockCount:d.blocks.length}))
+    const record={schemaVersion:'2.0',role:order===1?'PRIMARY':'EXTERNAL',policy:'Selected eligible versioned papers',frozenAt:now(),exclusions:[],orderedDocuments:entries}
+    manifestId=hash(record)
+    save('data/corpora/'+manifestId+'.json',{...record,hash:manifestId})
+   }
+  }
+  if(!docs.length&&prior.length){docs=prior;manifestId=manifest}
+  if(!docs.length)return {order,documents:[],rejected,ready:false}
   const accepted=docs.map((d:any)=>({id:d.metadata.id,title:d.metadata.title,licenseUrl:d.metadata.licenseUrl,pages:d.blocks.length,
    tokens:Math.ceil(Buffer.byteLength(JSON.stringify(pack([d])))*0.4)}))
   if(!docs.length)return {order,documents:accepted,rejected,ready:false}
   let estimatedInputTokens
   if(order===1){
-   estimatedInputTokens=preview('ORDER1',instructions,{question,A:pack(docs)},linked).estimatedInputTokens
+   estimatedInputTokens=preview('ORDER1',instructions,{question,A:pack(docs)},linkedWire).estimatedInputTokens
   }else{
    pack([...A,...docs])
    const {hash:digest,...snapshot}=read(discoveryDir+'/order1.json')
-   estimatedInputTokens=preview('ORDER2',reviewInstructions,{A:pack(A),B:pack(docs),question:snapshot.question,snapshot},verdict).estimatedInputTokens
+   const chosen=selectedHypothesis(snapshot)
+   if(!chosen)throw Error('finding')
+   estimatedInputTokens=preview('ORDER2',checkedInstructions,{A:pack(A),B:pack(docs),question:snapshot.question,snapshot:{...snapshot,selectedHypothesisIds:[chosen]}},reviewWire).estimatedInputTokens
   }
   progress('VALIDATION','Extracted full text checked',{estimatedInputTokens})
-  return {order,manifest:id,documents:accepted,rejected,estimatedInputTokens,ready:docs.length>=(order===1?2:1)}
+  const attempted=new Set([...additions,...rejected])
+  const retainedRejected=prepareMode==='append'?baseRejected.filter((key:string)=>!attempted.has(key)):[]
+  return {order,manifest:manifestId,documents:accepted,rejected:[...retainedRejected,...rejected],estimatedInputTokens,ready:docs.length>=(order===1?2:1)}
  }
  if(stage==='discover'){
   args(manifest??read('primary.json').id)
@@ -119,9 +153,11 @@ async function run(){
  const id=discoveryId
  const {hash:digest,...snapshot}=read(discoveryDir+'/order1.json')
  if(hash(snapshot)!==digest)throw Error('freeze')
- save(discoveryDir+'/search-final.json',{digest,log:logs()})
+ if(existsSync(discoveryDir+'/search-final.json')){
+  if(read(discoveryDir+'/search-final.json').digest!==digest)throw Error('freeze')
+ }else save(discoveryDir+'/search-final.json',{digest,log:logs()})
  progress('STAGE','External corpus frozen · reassessing the selected claim')
- args(id,manifest)
+ args(id,manifest,workerJobId)
  await import('./adjudicate.ts')
  return display(id)
 }

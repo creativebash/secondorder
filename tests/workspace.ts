@@ -4,6 +4,7 @@ import {mkdtempSync,readFileSync,rmSync,existsSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {randomUUID} from 'node:crypto'
 import {workspace} from '../server/src/workspace.ts'
+import {MAX_EXTERNAL_PAPERS,MAX_PRIMARY_PAPERS} from '../server/src/limits.ts'
 
 test('local workspace isolates jobs, cancels, replays durable SSE and deletes one study',async()=>{
  const root=mkdtempSync(tmpdir()+'/so-jobs-')
@@ -91,15 +92,15 @@ test('question-only drafts allow preparation only from the correct search pool',
   const {id}=await (await post('/workspace',{title:'Fixture',question:'A question?'})).json() as any
   assert.ok(id)
   const initial=await (await workspace(root).request('/workspace/'+id)).json() as any
-  assert.equal(initial.limit,50)
+  assert.equal(initial.limit,MAX_PRIMARY_PAPERS)
   const job=(stage:string,selection:string[])=>post('/jobs',{studyId:id,stage,selection})
   assert.equal((await job('suggest',[])).status,503)
-  const fifty=Array.from({length:50},(_,i)=>'2401.'+String(i).padStart(5,'0')+'v1')
-  const fiftyOne=Array.from({length:51},(_,i)=>'2401.'+String(i).padStart(5,'0')+'v1')
-  assert.equal((await job('suggest',fifty)).status,503)
-  assert.equal((await job('suggest',fiftyOne)).status,422)
+  const atLimit=Array.from({length:MAX_PRIMARY_PAPERS},(_,i)=>'2401.'+String(i).padStart(5,'0')+'v1')
+  const overLimit=Array.from({length:MAX_PRIMARY_PAPERS+1},(_,i)=>'2401.'+String(i).padStart(5,'0')+'v1')
+  assert.equal((await job('suggest',atLimit)).status,503)
+  assert.equal((await job('suggest',overLimit)).status,422)
   assert.equal((await job('prepare',['2401.00001v1','2401.00002v1'])).status,422)
-  assert.equal((await job('prepare',fiftyOne)).status,422)
+  assert.equal((await job('prepare',overLimit)).status,422)
   const record=(stage:string,n:number,result:unknown)=>{
    const key=randomUUID(),path=root+'/'+id+'/jobs/'+key
    save(path+'/job.json',{id:key,studyId:id,stage,created:String(n)})
@@ -109,6 +110,7 @@ test('question-only drafts allow preparation only from the correct search pool',
   record('discover',2,{findings:[{selected:true}],candidates:[{id:'2401.00001v2'},{id:'2401.00003v1'}]})
   const state=await (await workspace(root).request('/workspace/'+id)).json() as any
   assert.equal(state.order,2)
+  assert.equal(state.limit,MAX_EXTERNAL_PAPERS)
   assert.deepEqual(state.options,[{id:'2401.00003v1'}])
   assert.equal(state.prepared,undefined)
  }finally{rmSync(root,{recursive:true,force:true})}
@@ -140,5 +142,174 @@ test('known schema failures with actual usage allow an explicit retry while ambi
   assert.equal(ambiguousState.retryable,false)
   assert.equal(ambiguousState.blocked,true)
   assert.equal(ambiguousState.closed,true)
+ }finally{rmSync(root,{recursive:true,force:true})}
+})
+
+test('an unknown transport failure on Order 2 can be deliberately retried with the frozen prepared set',async()=>{
+ const root=mkdtempSync(tmpdir()+'/so-order2-transport-retry-')
+ try{
+  const id=randomUUID(),discoveryId=randomUUID(),primary='2401.10001v1',external='2501.10001v1'
+  save(root+'/'+id+'/draft.json',{id,title:'Retry Order 2',question:'Does the finding hold?',created:'2026-12-15T10:00:00.000Z',papers:[primary]})
+  const snapshot={question:'Does the finding hold?',hypotheses:[{id:'H-1'}],selectedHypothesisIds:['H-1'],receiptIds:[discoveryId],candidates:[{id:'H-1',reasons:[]}]}
+  save(root+'/'+id+'/data/runs/'+discoveryId+'/order1.json',{...snapshot,hash:hash(snapshot)})
+  const record=(stage:string,order:number,created:string,selection:string[],result?:unknown,failedTransport=false)=>{
+   const jobId=randomUUID(),dir=root+'/'+id+'/jobs/'+jobId
+   save(dir+'/job.json',{id:jobId,studyId:id,stage,order,created,selection,fingerprint:hash(jobId)})
+   if(result)save(dir+'/00000001.event',{kind:'COMPLETED',at:created,result})
+   if(failedTransport){
+    const events=[{kind:'STAGE',message:'Starting challenge'},{kind:'PROVIDER_REQUEST_STARTED',message:'ORDER2 started'},{kind:'USAGE',message:'ORDER2 · UNKNOWN',errorCode:'TRANSPORT',usage:null},{kind:'FAILED',message:'Stage failed'}]
+    events.forEach((event,index)=>save(dir+'/'+String(index+1).padStart(8,'0')+'.event',{...event,at:created,seq:index+1,jobId,stage}))
+   }
+   return jobId
+  }
+  record('prepare',1,'2026-12-15T10:01:00.000Z',[primary],{order:1,manifest:'a'.repeat(64),documents:[{id:primary}],ready:true,estimatedInputTokens:1000})
+  record('discover',1,'2026-12-15T10:02:00.000Z',[primary],{runId:discoveryId,findings:[{id:'H-1',selected:true,claim:'Frozen claim'}],candidates:[]})
+  record('prepare',2,'2026-12-15T10:03:00.000Z',[external],{order:2,manifest:'b'.repeat(64),documents:[{id:external}],ready:true,estimatedInputTokens:2000})
+  record('challenge',2,'2026-12-15T10:04:00.000Z',[external],undefined,true)
+  const api=workspace(root),state=await (await api.request('/workspace/'+id)).json() as any
+  assert.equal(state.order,2)
+  assert.equal(state.retryKind,'TRANSPORT_UNKNOWN')
+  assert.equal(state.retryable,true)
+  assert.equal(state.blocked,false)
+  assert.equal(state.closed,false)
+  const response=await api.request('/jobs',{method:'POST',headers:{'X-SecondOrder':'workspace','Idempotency-Key':randomUUID()},body:JSON.stringify({studyId:id,stage:'challenge',selection:[external]})})
+  assert.equal(response.status,503)
+  assert.match((await response.json() as any).error,/Live inference disabled/)
+  const setupId=randomUUID(),setupDir=root+'/'+id+'/jobs/'+setupId,created='2026-12-15T10:05:00.000Z'
+  save(setupDir+'/job.json',{id:setupId,studyId:id,stage:'challenge',order:2,created,selection:[external],fingerprint:hash(setupId)})
+  for(const [index,event] of [{kind:'STAGE',message:'Starting challenge'},{kind:'ERROR',message:'Stage failed. Inspect the local run records.'},{kind:'FAILED',message:'Stage failed. No automatic retry.'}].entries())save(setupDir+'/'+String(index+1).padStart(8,'0')+'.event',{...event,at:created,seq:index+1,jobId:setupId,stage:'challenge'})
+  const setupState=await (await workspace(root).request('/workspace/'+id)).json() as any
+  assert.equal(setupState.retryKind,'CHALLENGE_SETUP')
+  assert.equal(setupState.retryable,true)
+  assert.equal(setupState.blocked,false)
+  assert.equal(setupState.closed,false)
+ }finally{rmSync(root,{recursive:true,force:true})}
+})
+
+test('study list counts only reviewed papers and applies the report assessment',async()=>{
+ const root=mkdtempSync(tmpdir()+'/so-summary-')
+ try{
+  const id=randomUUID()
+  save(root+'/'+id+'/draft.json',{id,title:'Fixture',question:'Test question',created:'2026-01-01',papers:['2401.00001v1','2401.00002v1']})
+  const list=async()=>((await (await workspace(root).request('/workspace')).json()) as any).studies[0]
+  const draft=await list()
+  assert.equal(draft.phase,'Draft')
+  assert.equal(draft.updatedAt,'2026-01-01')
+  const record=(stage:string,day:string,selection:string[],kind:string,result?:unknown)=>{
+   const key=randomUUID(),path=root+'/'+id+'/jobs/'+key
+   save(path+'/job.json',{id:key,studyId:id,stage,selection,created:day})
+   let output=result
+   if(stage==='discover'&&result){
+    const runId=randomUUID()
+    output={...result as any,runId}
+    save(root+'/'+id+'/data/runs/'+runId+'/order1.json',{candidates:[{id:'H-1',reasons:[]}]})
+   }
+   save(path+'/00000001.event',{kind,...(output?{result:output}:{}),at:day})
+  }
+  record('discover','2026-01-02',draft.papers,'COMPLETED',{findings:[{id:'H-1',selected:true}]})
+  assert.equal((await list()).phase,'In progress')
+  record('challenge','2026-01-03',['2401.00004v1'],'FAILED')
+  assert.equal((await list()).phase,'Needs attention')
+  record('challenge','2026-01-04',['2401.00003v1'],'COMPLETED',{revision:{status:'REFUTED',validationReasons:[],changedBecause:'',residualUncertainty:''}})
+  const report=await list()
+  assert.equal(report.phase,'Report ready')
+  assert.equal(report.assessment,'INCONCLUSIVE')
+  assert.equal(report.paperCount,3)
+  assert.equal(report.updatedAt,'2026-01-04')
+ }finally{rmSync(root,{recursive:true,force:true})}
+})
+
+test('Savant question proposals are reviewable, preserve the original question and freeze at preparation',async()=>{
+ const root=mkdtempSync(tmpdir()+'/so-question-')
+ try{
+  const id=randomUUID(),proposalId=randomUUID()
+  save(root+'/'+id+'/draft.json',{id,title:'Fixture',question:'Original broad question',papers:[],created:'2026-12-15T10:00:00.000Z'})
+  save(root+'/'+id+'/jobs/'+proposalId+'/job.json',{id:proposalId,studyId:id,stage:'refine',created:'2026-12-15T10:01:00.000Z',selection:[]})
+  save(root+'/'+id+'/jobs/'+proposalId+'/00000001.event',{seq:1,jobId:proposalId,stage:'refine',kind:'COMPLETED',at:'2026-12-15T10:02:00.000Z',result:{proposal:true,question:'Focused measurable question?'}})
+  const api=workspace(root)
+  const post=(path:string,body:unknown)=>api.request(path,{method:'POST',headers:{'X-SecondOrder':'workspace','Content-Type':'application/json'},body:JSON.stringify(body)})
+  const accepted=await post('/workspace/'+id+'/question',{question:'Focused measurable question?',proposalJobId:proposalId})
+  assert.equal(accepted.status,200)
+  const state=await (await api.request('/workspace/'+id)).json() as any
+  assert.equal(state.question,'Focused measurable question?')
+  assert.equal(state.originalQuestion,'Original broad question')
+  assert.equal(state.questionHistory.at(-1).source,'SAVANT')
+  assert.equal((await post('/workspace/'+id+'/question',{question:'Edited question',proposalJobId:proposalId})).status,200)
+  const edited=await (await api.request('/workspace/'+id)).json() as any
+  assert.equal(edited.question,'Edited question')
+  assert.equal(edited.questionHistory.at(-1).source,'RESEARCHER')
+
+  const frozenRoot=mkdtempSync(tmpdir()+'/so-question-frozen-')
+  try{
+   const frozenId=randomUUID(),prepId=randomUUID()
+   save(frozenRoot+'/'+frozenId+'/draft.json',{id:frozenId,title:'Frozen',question:'Original',papers:[],created:'2026-12-15T10:00:00.000Z'})
+   save(frozenRoot+'/'+frozenId+'/jobs/'+prepId+'/job.json',{id:prepId,studyId:frozenId,stage:'prepare',created:'2026-12-15T10:01:00.000Z',selection:[]})
+   save(frozenRoot+'/'+frozenId+'/jobs/'+prepId+'/00000001.event',{seq:1,jobId:prepId,stage:'prepare',kind:'COMPLETED',at:'2026-12-15T10:02:00.000Z',result:{ready:false}})
+   const frozenApi=workspace(frozenRoot)
+   const response=await frozenApi.request('/workspace/'+frozenId+'/question',{method:'POST',headers:{'X-SecondOrder':'workspace','Content-Type':'application/json'},body:JSON.stringify({question:'Too late'})})
+   assert.equal(response.status,409)
+  }finally{rmSync(frozenRoot,{recursive:true,force:true})}
+ }finally{rmSync(root,{recursive:true,force:true})}
+})
+
+test('draft question is editable and the operator can override the challenged finding',async()=>{
+ const root=mkdtempSync(tmpdir()+'/so-choice-')
+ try{
+  const api=workspace(root)
+  const req=(path:string,method:string,body?:unknown)=>api.request(path,{method,headers:{'X-SecondOrder':'workspace'},body:body?JSON.stringify(body):undefined})
+  const {id}=await (await req('/workspace','POST',{title:'Fixture',question:'Old question?'})).json() as any
+  const edited=await req('/workspace/'+id,'PATCH',{question:'New question?'})
+  assert.equal(edited.status,200)
+  assert.equal((await edited.json() as any).question,'New question?')
+  const key=randomUUID(),dir=root+'/'+id+'/jobs/'+key
+  save(dir+'/job.json',{id:key,studyId:id,stage:'discover',created:'2026-01-02',fingerprint:'x',selection:[]})
+  const frozenRunId=randomUUID()
+  save(root+'/'+id+'/data/runs/'+frozenRunId+'/order1.json',{candidates:[{id:'H-1',reasons:[]},{id:'H-2',reasons:[]}]})
+  save(dir+'/00000001.event',{kind:'COMPLETED',at:'2026-01-02',result:{runId:frozenRunId,findings:[{id:'H-1',selected:true},{id:'H-2',selected:false}],evidence:[]}})
+  const later=workspace(root)
+  const laterReq=(path:string,method:string,body?:unknown)=>later.request(path,{method,headers:{'X-SecondOrder':'workspace'},body:body?JSON.stringify(body):undefined})
+  assert.equal((await laterReq('/workspace/'+id,'PATCH',{question:'Too late?'})).status,409)
+  const chosen=await laterReq('/workspace/'+id+'/choice','POST',{hypothesisId:'H-2'})
+  assert.equal(chosen.status,200)
+  const state=await (await later.request('/workspace/'+id,{headers:{'X-SecondOrder':'workspace'}})).json() as any
+  assert.equal(state.chosenHypothesisId,'H-2')
+  assert.equal(state.discovery.findings.find((f:any)=>f.id==='H-2').selected,true)
+  assert.equal(state.discovery.findings.find((f:any)=>f.id==='H-1').selected,false)
+  const prepareKey=randomUUID(),prepareDir=root+'/'+id+'/jobs/'+prepareKey
+  save(prepareDir+'/job.json',{id:prepareKey,studyId:id,stage:'prepare',created:'2026-01-03',fingerprint:'y',selection:[]})
+  save(prepareDir+'/00000001.event',{kind:'COMPLETED',at:'2026-01-03',result:{order:2,documents:[],ready:false}})
+  const locked=workspace(root)
+  assert.equal((await locked.request('/workspace/'+id+'/choice',{method:'POST',headers:{'X-SecondOrder':'workspace'},body:JSON.stringify({hypothesisId:'H-1'})})).status,409)
+ }finally{rmSync(root,{recursive:true,force:true})}
+})
+
+test('workspace updates the daily limit without replacing the key',async()=>{
+ const root=mkdtempSync(tmpdir()+'/so-cap-')
+ try{
+  const api=workspace(root)
+  const req=(path:string,method:string,body?:unknown)=>api.request(path,{method,headers:{'X-SecondOrder':'workspace'},body:body?JSON.stringify(body):undefined})
+  assert.equal((await req('/savant','PATCH',{cap:200})).status,409)
+  assert.equal((await req('/savant','POST',{key:'offline-only',cap:100})).status,200)
+  const patched=await req('/savant','PATCH',{cap:200})
+  assert.equal(patched.status,200)
+  assert.deepEqual(await patched.json(),{live:true,sessionCap:200})
+  assert.equal((await req('/savant','PATCH',{cap:0})).status,422)
+ }finally{rmSync(root,{recursive:true,force:true})}
+})
+
+test('append preparation requires a ready baseline and keeps every ready paper selected',async()=>{
+ const root=mkdtempSync(tmpdir()+'/so-append-')
+ try{
+  const id=randomUUID(),base=['2401.10001v1','2401.10002v1'],extra='2401.10003v1'
+  save(root+'/'+id+'/draft.json',{id,title:'Append fixture',question:'Test append?',created:'2026-01-01',papers:base})
+  const prep=randomUUID(),search=randomUUID()
+  save(root+'/'+id+'/jobs/'+prep+'/job.json',{id:prep,studyId:id,stage:'prepare',order:1,selection:base,created:'2026-01-02'})
+  save(root+'/'+id+'/jobs/'+prep+'/00000001.event',{kind:'COMPLETED',at:'2026-01-02',result:{order:1,manifest:'a'.repeat(64),documents:base.map(id=>({id,pages:1,tokens:10})),rejected:[],ready:true}})
+  save(root+'/'+id+'/jobs/'+search+'/job.json',{id:search,studyId:id,stage:'search',order:1,selection:[],created:'2026-01-03'})
+  save(root+'/'+id+'/jobs/'+search+'/00000001.event',{kind:'COMPLETED',at:'2026-01-03',result:{order:1,candidates:[{id:extra,title:'New candidate'}]}})
+  const api=workspace(root),headers={'X-SecondOrder':'workspace','Idempotency-Key':randomUUID()}
+  const response=await api.request('/jobs',{method:'POST',headers,body:JSON.stringify({studyId:id,stage:'prepare',prepareMode:'append',selection:[base[0],extra]})})
+  assert.equal(response.status,422)
+  assert.match((await response.json() as any).error,/Keep the prepared papers selected/)
  }finally{rmSync(root,{recursive:true,force:true})}
 })

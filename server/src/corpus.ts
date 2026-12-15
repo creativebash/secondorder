@@ -34,7 +34,7 @@ export async function build(config:any){
  }catch{exclusions.push({candidateId:ids.join(','),reason:'metadata unavailable'})}
  }
  let bytes=0
- for(const m of config.documents.slice(0,60)){
+ for(const m of config.documents.slice(0,config.maxDocuments??60)){
  try{
  if(!/^\d{4}\.\d{4,5}v[1-9]\d*$/.test(m.id)||!m.licenseUrl||!m.versionPublishedAt||m.approved!==true)throw Error('approval or version missing')
  const path='data/pdf/'+m.id+'.pdf',size=statSync(path).size
