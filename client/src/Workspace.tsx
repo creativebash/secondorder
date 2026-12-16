@@ -10,6 +10,7 @@ type Prepared={documents:{id:string;tokens:number;pages:number}[];manifest?:stri
 type Study={id:string;title:string;question:string;originalQuestion?:string;questionHistory?:{question:string;source:string;at:string;proposalJobId?:string}[];papers:string[];status:string;finished?:boolean;runs:Run[];options:Paper[];order:number;limit:number;closed:boolean;blocked:boolean;retryable:boolean;retryKind?:'SCHEMA_VALIDATION'|'OUTPUT_LIMIT'|'TRANSPORT_UNKNOWN'|'CHALLENGE_SETUP';retryInfo?:{inputTokens:number;outputTokens:number;previousOutputLimit:number;nextOutputLimit:number;incompleteReasonInferred:boolean};prepared?:Prepared;chosenHypothesisId?:string;choiceLocked?:boolean;discovery?:{findings:Finding[];evidence:Citation[]}}
 const terminal=['FAILED','COMPLETED','CANCELLED','INTERRUPTED']
 const plain=(value?:string)=>value?value.charAt(0)+value.slice(1).toLowerCase().replaceAll('_',' '):''
+const hypothesis=(id?:string)=>id?'Hypothesis '+id.replace(/^H-/,''):'Order 1 finding'
 
 const stageTitle=(stage:string)=>({suggest:'Search planning',search:'arXiv search',refine:'Question refinement',prepare:'Paper preparation',discover:'Order 1 · corpus review',challenge:'Order 2 · evidence review'}[stage]??stage)
 const stageOpening=(stage:string)=>({
@@ -173,7 +174,7 @@ function Findings({findings,evidence,papers,onChallenge,locked}:{findings:Findin
   <div className="findingCards">
    {[...findings].sort((a,b)=>Number(b.selected)-Number(a.selected)).map(f=>
     <article key={f.id} className={f.selected?'chosenFinding':''}>
-     <small>{f.selected?'Selected for challenge':'Model proposal'}</small>
+     <small>{hypothesis(f.id)} · {f.selected?'Selected for challenge':'Model proposal'}</small>
      <h3>{f.title}</h3>
      <p>{f.claim}</p>
      {!f.selected&&onChallenge&&<>
@@ -339,7 +340,7 @@ function CompletedReport({study,activity,activityLink}:{study:Study;activity:Rea
     {rev.proposedStatus&&rev.proposedStatus!==assessment&&<p className="statusAdjustment"><b>Savant proposed {String(rev.proposedStatus).toLowerCase()}</b>. Published as {assessment.toLowerCase()} after source and comparability checks.</p>}
    </div>
    <div className="pair">
-    <article><small>{selected?.id} · ORDER 1</small><h2>Initial finding</h2><p>{selected?.claim}</p>
+    <article><small>{hypothesis(selected?.id)} · ORDER 1</small><h2>Initial finding</h2><p>{selected?.claim}</p>
      {final.falsificationCriteria?.length>0&&<><h3>What would count against it</h3>
       {final.falsificationCriteria.map((criterion:string,i:number)=><p key={i}>{criterion}</p>)}</>}
      <button onClick={()=>show(1)}>Inspect the evidence →</button></article>
@@ -666,6 +667,13 @@ export function Workspace({initial,newStudy,activityLink}:{initial?:string,newSt
   </div>
   <button disabled={busy} onClick={()=>perform(async()=>{await request('jobs/'+active.id+'/cancel','POST')})}>Cancel</button>
  </div>}
+ {!active&&last?.events.at(-1)?.kind==='CANCELLED'&&<aside className="retryNotice cancelledNotice" role="status">
+  <strong>{stageTitle(last.stage)} was cancelled before a result was accepted.</strong>
+  {last.events.some(event=>event.kind==='PROVIDER_REQUEST_STARTED')
+   ?<p>The request had already been dispatched, so its usage is unknown and may still count toward your limit. Nothing from it was accepted.</p>
+   :<p>Nothing from it was accepted.</p>}
+  <p>You can add or prepare papers below and run again when ready.</p>
+ </aside>}
  {refinementResult?.proposal&&<aside className="questionProposal" aria-labelledby="question-proposal-title">
   <small>SAVANT QUESTION PROPOSAL · TITLES AND ABSTRACTS ONLY</small>
   <h2 id="question-proposal-title">A more focused question</h2>

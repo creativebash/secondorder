@@ -125,7 +125,7 @@ export function workspace(root=resolve('data/workspace')){
    typeof previousOutputLimit==='number'&&usage.outputTokens===previousOutputLimit&&previousOutputLimit<MAX_OUTPUT_TOKENS
   const dispatched=!!latestAttempt?.events.some(e=>e.kind==='PROVIDER_REQUEST_STARTED')
   const canRetry=schemaRetryable||!!outputLimitFailure||!!ambiguousChallengeFailure||!!challengeFailedBeforeDispatch
-  const blocked=!!latestAttempt&&dispatched&&lastKind!=='COMPLETED'&&!canRetry
+  const blocked=!!latestAttempt&&dispatched&&lastKind!=='COMPLETED'&&lastKind!=='CANCELLED'&&!canRetry
   const choice=existsSync(root+'/'+id+'/choice.json')?read(root+'/'+id+'/choice.json'):undefined
   const challengeable=(findingId:string)=>validationCandidates.some((candidate:any)=>candidate.id===findingId&&Array.isArray(candidate.reasons)&&candidate.reasons.length===0)
   const chosen=discovery?(choice&&choice.runId===frozenRunId&&discovery.findings?.some((f:any)=>f.id===choice.hypothesisId)&&challengeable(choice.hypothesisId)?choice.hypothesisId:discovery.findings?.find((f:any)=>f.selected&&challengeable(f.id))?.id):undefined

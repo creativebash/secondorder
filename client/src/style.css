@@ -198,3 +198,6 @@
  .operator .attempt>summary{grid-template-columns:minmax(0,1fr);gap:4px}
  .operator .attempt>summary time{text-align:left;white-space:normal}
 }
+.operator .cancelledNotice{max-width:960px;margin:20px 0 24px;border-left:4px solid #8a9a92;background:#f8faf8}
+.operator .cancelledNotice strong{display:block;margin-bottom:6px}
+.operator .cancelledNotice p{margin:8px 0}

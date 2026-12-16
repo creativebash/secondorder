@@ -313,3 +313,21 @@ test('append preparation requires a ready baseline and keeps every ready paper s
   assert.match((await response.json() as any).error,/Keep the prepared papers selected/)
  }finally{rmSync(root,{recursive:true,force:true})}
 })
+
+test('a cancelled dispatched run does not close the study, so the operator can prepare more papers and rerun',async()=>{
+ const root=mkdtempSync(tmpdir()+'/so-cancel-reopen-')
+ try{
+  const post=(path:string,body:unknown)=>workspace(root).request(path,{method:'POST',headers:{'X-SecondOrder':'workspace','Idempotency-Key':randomUUID()},body:JSON.stringify(body)})
+  const id=((await (await post('/workspace',{title:'Cancelled run',question:'Fixture question'})).json()) as any).id
+  const key=randomUUID(),dir=root+'/'+id+'/jobs/'+key
+  save(dir+'/job.json',{id:key,studyId:id,stage:'discover',order:1,created:'2026-12-16T18:06:51.180Z',selection:['2401.10001v1'],fingerprint:'fixture'})
+  const events=[{kind:'STAGE',message:'Starting discover'},{kind:'PROVIDER_REQUEST_STARTED',message:'ORDER1 · Savant request started'},{kind:'STAGE',message:'Cancellation requested'},{kind:'USAGE',message:'ORDER1 · UNKNOWN',errorCode:'SIGTERM_UNKNOWN',usage:null},{kind:'ERROR',message:'Stage failed. Inspect the local run records.'},{kind:'CANCELLED',message:'Cancelled locally. Dispatched requests may still count toward usage.'}]
+  events.forEach((event,index)=>save(dir+'/'+String(index+1).padStart(8,'0')+'.event',{...event,at:'2026-12-16T18:07:00.000Z',seq:index+1,jobId:key,stage:'discover'}))
+  const api=workspace(root),state=await (await api.request('/workspace/'+id)).json() as any
+  assert.equal(state.blocked,false)
+  assert.equal(state.closed,false)
+  const response=await post('/jobs',{studyId:id,stage:'discover',selection:['2401.10001v1']})
+  assert.equal(response.status,503)
+  assert.match(((await response.json()) as any).error,/Live inference disabled/)
+ }finally{rmSync(root,{recursive:true,force:true})}
+})
