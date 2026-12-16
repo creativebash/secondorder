@@ -2,7 +2,7 @@
 
 **129 papers, 2,628 extracted pages, 2,762,886 input tokens in one SubQ Savant request.**
 
-SecondOrder uses **SubQ Savant 1.4’s long context** to test a research finding against new evidence. Savant reads the extracted text of every selected paper together, proposes findings, then revisits one claim with a larger collection. You can follow each cited observation back to the source page.
+SecondOrder uses **SubQ Savant 1.4’s long context** to test a research finding against new evidence. Savant reads the extracted text of every selected paper together, proposes findings, then revisits one claim with a larger collection. You can follow each cited observation back to the source page. SubQ Savant is made by [Subquadratic](https://subq.ai).
 
 A document-intelligence workstation for researchers reconciling evidence across whole paper collections.
 
