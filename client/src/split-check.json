@@ -1,0 +1,229 @@
+{
+  "version": "split-check-1",
+  "description": "Offline BM25 retrieval-coverage diagnostic over the exact 129-paper corpus of the recorded study. Not a model run and not a paired benchmark.",
+  "corpus": {
+    "documents": 129,
+    "chunks": 4529,
+    "primaryManifest": "223b43133b3d1cc193ffbe96c903a008d8a42b37242a138374c0c17be91ddc6e",
+    "externalManifest": "73eacaffb725fe5645cf1db6b1b6b4e5a38e118be0d6976a3d91a80017504b01"
+  },
+  "retrieval": {
+    "strategy": "BM25 k1=1.2 b=0.75",
+    "chunking": "paragraph boundaries, ~2560 chars (~800 estimated tokens), ~320 char tail overlap",
+    "budgetConversion": "0.32 tokens per serialized byte (project estimator); provider usage is authoritative",
+    "queryUsed": "How much of an AI model’s context window can it actually use? In controlled synthetic evaluations, many models that advertise large context windows fail well before their limit, and the lost-in-the-middle regime is strongest while inputs occupy at most about half of the model's context window."
+  },
+  "anchors": 7,
+  "results": [
+    {
+      "budgetTokens": 32000,
+      "budgetBytes": 100000,
+      "usedBytes": 99834,
+      "includedChunks": 39,
+      "documentsIncluded": 24,
+      "documentsTotal": 129,
+      "corpusShare": 0.009140044443207469,
+      "anchorsRecovered": 4,
+      "anchorsTotal": 7,
+      "anchorsPerStage": {
+        "ORDER1": {
+          "recovered": 3,
+          "total": 4
+        },
+        "ORDER2": {
+          "recovered": 1,
+          "total": 3
+        }
+      },
+      "perAnchor": [
+        {
+          "id": "O1-1-1",
+          "stage": "ORDER1",
+          "paper": "2404.06654v3",
+          "page": 1,
+          "firstRank": 86,
+          "chunkId": "arxiv:2404.06654v3:c0001",
+          "included": false
+        },
+        {
+          "id": "O1-1-2",
+          "stage": "ORDER1",
+          "paper": "2508.07479v1",
+          "page": 7,
+          "firstRank": 12,
+          "chunkId": "arxiv:2508.07479v1:c0010",
+          "included": true
+        },
+        {
+          "id": "O1-2-1",
+          "stage": "ORDER1",
+          "paper": "2611.04169v1",
+          "page": 1,
+          "firstRank": 25,
+          "chunkId": "arxiv:2611.04169v1:c0000",
+          "included": true
+        },
+        {
+          "id": "O1-2-2",
+          "stage": "ORDER1",
+          "paper": "2506.08184v3",
+          "page": 2,
+          "firstRank": 11,
+          "chunkId": "arxiv:2506.08184v3:c0005",
+          "included": true
+        },
+        {
+          "id": "O2-1",
+          "stage": "ORDER2",
+          "paper": "2510.10276v1",
+          "page": 1,
+          "firstRank": 33,
+          "chunkId": "arxiv:2510.10276v1:c0001",
+          "included": true
+        },
+        {
+          "id": "O2-2",
+          "stage": "ORDER2",
+          "paper": "2412.10079v1",
+          "page": 1,
+          "firstRank": 80,
+          "chunkId": "arxiv:2412.10079v1:c0000",
+          "included": false
+        },
+        {
+          "id": "O2-3",
+          "stage": "ORDER2",
+          "paper": "2507.09506v2",
+          "page": 7,
+          "firstRank": 1604,
+          "chunkId": "arxiv:2507.09506v2:c0013",
+          "included": false
+        }
+      ]
+    },
+    {
+      "budgetTokens": 128000,
+      "budgetBytes": 400000,
+      "usedBytes": 399985,
+      "includedChunks": 152,
+      "documentsIncluded": 57,
+      "documentsTotal": 129,
+      "corpusShare": 0.03661959529435202,
+      "anchorsRecovered": 6,
+      "anchorsTotal": 7,
+      "anchorsPerStage": {
+        "ORDER1": {
+          "recovered": 4,
+          "total": 4
+        },
+        "ORDER2": {
+          "recovered": 2,
+          "total": 3
+        }
+      },
+      "perAnchor": [
+        {
+          "id": "O1-1-1",
+          "stage": "ORDER1",
+          "paper": "2404.06654v3",
+          "page": 1,
+          "firstRank": 86,
+          "chunkId": "arxiv:2404.06654v3:c0001",
+          "included": true
+        },
+        {
+          "id": "O1-1-2",
+          "stage": "ORDER1",
+          "paper": "2508.07479v1",
+          "page": 7,
+          "firstRank": 12,
+          "chunkId": "arxiv:2508.07479v1:c0010",
+          "included": true
+        },
+        {
+          "id": "O1-2-1",
+          "stage": "ORDER1",
+          "paper": "2611.04169v1",
+          "page": 1,
+          "firstRank": 25,
+          "chunkId": "arxiv:2611.04169v1:c0000",
+          "included": true
+        },
+        {
+          "id": "O1-2-2",
+          "stage": "ORDER1",
+          "paper": "2506.08184v3",
+          "page": 2,
+          "firstRank": 11,
+          "chunkId": "arxiv:2506.08184v3:c0005",
+          "included": true
+        },
+        {
+          "id": "O2-1",
+          "stage": "ORDER2",
+          "paper": "2510.10276v1",
+          "page": 1,
+          "firstRank": 33,
+          "chunkId": "arxiv:2510.10276v1:c0001",
+          "included": true
+        },
+        {
+          "id": "O2-2",
+          "stage": "ORDER2",
+          "paper": "2412.10079v1",
+          "page": 1,
+          "firstRank": 80,
+          "chunkId": "arxiv:2412.10079v1:c0000",
+          "included": true
+        },
+        {
+          "id": "O2-3",
+          "stage": "ORDER2",
+          "paper": "2507.09506v2",
+          "page": 7,
+          "firstRank": 1604,
+          "chunkId": "arxiv:2507.09506v2:c0013",
+          "included": false
+        }
+      ]
+    }
+  ],
+  "sensitivity": {
+    "question+claim": [
+      {
+        "budgetTokens": 32000,
+        "anchorsRecovered": 4,
+        "anchorsTotal": 7
+      },
+      {
+        "budgetTokens": 128000,
+        "anchorsRecovered": 6,
+        "anchorsTotal": 7
+      }
+    ],
+    "question only": [
+      {
+        "budgetTokens": 32000,
+        "anchorsRecovered": 1,
+        "anchorsTotal": 7
+      },
+      {
+        "budgetTokens": 128000,
+        "anchorsRecovered": 3,
+        "anchorsTotal": 7
+      }
+    ]
+  },
+  "limitations": [
+    "BM25 is one retrieval strategy, not a state-of-the-art RAG system.",
+    "The query is the study question plus the frozen finding; no evidence text or gold labels are used.",
+    "The whole window is filled with evidence; a real request also needs instructions, the question and output headroom, so its evidence budget would be smaller.",
+    "Page-level coverage asks whether the cited page is in the window, not whether the model would answer correctly from it.",
+    "This diagnostic does not measure answer accuracy and cannot establish long-context superiority by itself."
+  ],
+  "generatedFrom": {
+    "questionSha256": "39dbf78f960ecc6ed2b4b0ca0869827dcec16599b8b21acef49cf0d8da31cbc4",
+    "claimSha256": "7496a9af203d6e99f6d20fe9bc6e873598c4a9305b6a947cba387257c060bdc9",
+    "sourceHashes": "7a2a918b46ac90710ff9b2f3c6d586353e7c20b4f45165a50eaeb2ebd20d13e6"
+  }
+}

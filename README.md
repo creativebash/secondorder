@@ -45,6 +45,18 @@ In a fresh request, Savant read all 129 papers alongside the frozen finding. Sec
 
 The report links seven observations to their source pages. Human review is pending. The token counts measure the input Savant received. They do not establish how much of its own context window Savant used effectively.
 
+### Would a split input have done the same job?
+
+We measured this offline on the exact 129-paper corpus. The corpus was chunked at paragraph boundaries (~800 estimated tokens), ranked with BM25 using the study question plus the frozen finding, and filled to a fixed window. Then we checked whether the pages Savant actually cited were inside that window.
+
+| Input | Share of corpus | Papers visible | Cited pages recovered |
+|---|---:|---:|---:|
+| One request · 2,762,886 tokens | 100% | 129 / 129 | 7 / 7 |
+| BM25 · 128k window | 3.7% | 57 / 129 | 6 / 7 |
+| BM25 · 32k window | 0.9% | 24 / 129 | 4 / 7 |
+
+At 128k, `O2-3` (`2507.09506v2`, page 7) first appears at retrieval rank 1,604 and falls outside the window. Without the frozen finding in the query, the same 128k window recovers 3/7. This is a retrieval-coverage check, not a paired model run: BM25 is one retrieval strategy, and page coverage does not measure answer accuracy. Reproduce with `node scripts/split-check.ts` against the private study workspace; the recorded output is `client/src/split-check.json`.
+
 ## Another study · Retrieval vs. long context
 
 A separate investigation asked whether published comparisons of retrieval-augmented generation (RAG) and full-context inference matched the model, retriever quality, token budget and task.

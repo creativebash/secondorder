@@ -33,6 +33,7 @@
     "eval:report": "node server/src/eval/report.ts",
     "eval:export": "node server/src/eval/export.ts",
     "demo:verify": "node scripts/verify-demo.ts",
+    "split:check": "node scripts/split-check.ts",
     "smoke:http": "node scripts/smoke-http.ts",
     "predev": "node scripts/ensure-deps.mjs",
     "dev": "concurrently -k \"node server/src/index.ts --workspace\" \"vite --host 127.0.0.1\"",
