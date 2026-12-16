@@ -187,6 +187,7 @@ test('recorded context-window case exposes its audit gap and actual request usag
   assert.equal(paper.role,e.stage==='ORDER1'?'PRIMARY':'EXTERNAL')
  }
  assert.equal(sample.evidence.find(e=>e.id==='O1-1-2')?.relation,'SUPPORTS')
- assert.ok(sample.evidence.every(e=>!('quote' in e)))
+ assert.ok(sample.evidence.every(e=>typeof e.quote==='string'&&e.quote.length>0&&e.quote.length<=500))
+ assert.ok(sample.evidence.every(e=>!('text' in e)&&!('blocks' in e)))
  assert.deepEqual(reviewReasons({status:'REFUTED',changedBecause:'Matched cases directly contradict the claim.',residualUncertainty:'Other populations remain untested.'},'COMPARABLE'),[])
 })

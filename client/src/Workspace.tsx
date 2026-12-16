@@ -1,6 +1,7 @@
 import {ReportHeader,Sources} from './Showcase.tsx'
 import React,{useEffect,useState} from 'react'
 import {streamedSearchAngles,type SearchIntent} from './streaming.ts'
+import {wordDiff} from '../../shared/src/diff.ts'
 
 type Entry={queries?:{query:string}[];seq:number;kind:string;message:string;at:string;delta?:string;usage?:{inputTokens:number;outputTokens:number;reasoningTokens?:number|null};reasoningEffort?:string;errorCode?:string;responseStatus?:string;incompleteReason?:string;incompleteReasonInferred?:boolean;maxOutputTokens?:number;validationIssues?:{path:string;code:string}[];result?:any}
 type Run={id:string;order?:number;stage:string;created:string;selection?:string[];events:Entry[]}
@@ -8,6 +9,7 @@ type Paper={id:string;title:string;abstract?:string;authors?:string[];intent?:st
 type Prepared={documents:{id:string;tokens:number;pages:number}[];manifest?:string;estimatedInputTokens?:number;ready:boolean;rejected:string[]}
 type Study={id:string;title:string;question:string;originalQuestion?:string;questionHistory?:{question:string;source:string;at:string;proposalJobId?:string}[];papers:string[];status:string;finished?:boolean;runs:Run[];options:Paper[];order:number;limit:number;closed:boolean;blocked:boolean;retryable:boolean;retryKind?:'SCHEMA_VALIDATION'|'OUTPUT_LIMIT'|'TRANSPORT_UNKNOWN'|'CHALLENGE_SETUP';retryInfo?:{inputTokens:number;outputTokens:number;previousOutputLimit:number;nextOutputLimit:number;incompleteReasonInferred:boolean};prepared?:Prepared;chosenHypothesisId?:string;choiceLocked?:boolean;discovery?:{findings:Finding[];evidence:Citation[]}}
 const terminal=['FAILED','COMPLETED','CANCELLED','INTERRUPTED']
+const plain=(value?:string)=>value?value.charAt(0)+value.slice(1).toLowerCase().replaceAll('_',' '):''
 
 const stageTitle=(stage:string)=>({suggest:'Search planning',search:'arXiv search',refine:'Question refinement',prepare:'Paper preparation',discover:'Order 1 · corpus review',challenge:'Order 2 · evidence review'}[stage]??stage)
 const stageOpening=(stage:string)=>({
@@ -140,9 +142,15 @@ function EvidenceList({items,label}:{items:Citation[];label:string}){
    <summary>{item.statement}</summary>
    <blockquote>“{item.quote}”</blockquote>
    {/^arxiv:\d{4}\.\d{4,5}v\d+$/.test(item.paper)&&<a href={'https://arxiv.org/pdf/'+item.paper.slice(6)+'#page='+item.page} target="_blank" rel="noreferrer">{item.paper} · p. {item.page} ↗</a>}
-   <small>{item.id} · Quote match · {item.integrity}</small>
+   <small>{item.id} · Text match: {item.integrity.toLowerCase()} · support assessed separately</small>
   </details>)}
  </details>
+}
+
+function EvidenceSummary({items}:{items:Citation[]}){
+ if(!items.length)return null
+ const counts=items.reduce<Record<string,number>>((acc,item)=>(acc[item.integrity]=(acc[item.integrity]??0)+1,acc),{})
+ return <div className="evidenceSummary" aria-label="Evidence summary"><strong>{items.length} evidence entries</strong>{Object.entries(counts).map(([name,count])=><span key={name}>Text match: {name.toLowerCase()} <b>{count}</b></span>)}<span>Support is assessed separately from text match.</span></div>
 }
 
 function Findings({findings,evidence,papers,onChallenge,locked}:{findings:Finding[];evidence:Citation[];papers:string[];onChallenge?:(id:string)=>void;locked?:boolean}){
@@ -277,6 +285,24 @@ export function Header({local,page,busy=false,onChange,review}:{
  </>
 }
 
+function ClaimDiff({finding,revision,assessment}:{finding?:Finding;revision:any;assessment:string}){
+ if(!revision?.revisedClaim)return null
+ const tokens=wordDiff(finding?.claim??'',revision.revisedClaim)
+ return <details className="beliefDiff">
+  <summary><span>How the finding changed</span><b>{revision.proposedStatus?plain(revision.proposedStatus)+' → ':''}{plain(revision.status??assessment)}</b></summary>
+  <div className="beliefGrid">
+   <article><small>ORIGINAL · FROZEN BEFORE SEARCH</small><p>{finding?.claim??'The frozen claim is not available in this record.'}</p></article>
+   <article><small>REVISION AFTER ORDER 2</small><p className="diffText">{tokens.map((token,index)=>token.type==='same'?<React.Fragment key={index}>{token.text}</React.Fragment>:token.type==='del'?<del key={index} title="Removed in the revision">{token.text}</del>:<ins key={index} title="Added in the revision">{token.text}</ins>)}</p></article>
+  </div>
+  <dl className="beliefFacts">
+   {revision.revisedScope&&<div><dt>Scope</dt><dd>{revision.revisedScope}</dd></div>}
+   {revision.changedBecause&&<div><dt>Savant’s explanation</dt><dd>{revision.changedBecause}</dd></div>}
+   {revision.validationReasons?.length>0&&<div><dt>Validation notes</dt><dd>{revision.validationReasons.join(' · ')}</dd></div>}
+   {revision.residualUncertainty&&<div><dt>Remaining uncertainty</dt><dd>{revision.residualUncertainty}</dd></div>}
+  </dl>
+ </details>
+}
+
 function CompletedReport({study,activity,activityLink}:{study:Study;activity:React.ReactNode;activityLink:boolean}){
  const [tab,show]=useState(activityLink?2:0)
  const completed=study.runs.filter(run=>run.events.at(-1)?.kind==='COMPLETED')
@@ -300,6 +326,7 @@ function CompletedReport({study,activity,activityLink}:{study:Study;activity:Rea
  const usage=reviews.map(run=>run.events.find(e=>e.usage)?.usage)
  const selected=discovery.findings.find((f:Finding)=>f.id===(rev.hypothesisId??study.chosenHypothesisId))??discovery.findings.find((f:Finding)=>f.selected)
  const nextTest=review.nextTest??rev.nextTest?.setup
+ const dossierEvidence=[...new Map([...discovery.evidence,...final.evidence].map((item:Citation)=>[item.id,{...item,paper:item.paper.replace(/^arxiv:/,'')}])).values()]
  return <main className="study workView caseView">
   <ReportHeader title={study.title} question={study.question} tab={tab} show={show}
    primary={reviews[0].selection?.length??study.papers.length} external={reviews[1].selection?.length??0}
@@ -309,6 +336,7 @@ function CompletedReport({study,activity,activityLink}:{study:Study;activity:Rea
   {tab===0?<section>
    <div className="outcome"><small>SECONDORDER REVIEW</small><h2>{assessment}</h2>
     <p>{summary}</p>
+    {rev.proposedStatus&&rev.proposedStatus!==assessment&&<p className="statusAdjustment"><b>Savant proposed {String(rev.proposedStatus).toLowerCase()}</b>. Published as {assessment.toLowerCase()} after source and comparability checks.</p>}
    </div>
    <div className="pair">
     <article><small>{selected?.id} · ORDER 1</small><h2>Initial finding</h2><p>{selected?.claim}</p>
@@ -320,6 +348,7 @@ function CompletedReport({study,activity,activityLink}:{study:Study;activity:Rea
      {final.comparison?.explanation&&<p>{final.comparison.explanation}</p>}
     </article>
    </div>
+   <ClaimDiff finding={selected} revision={rev} assessment={assessment}/>
    <article>
     <h2>{warnings.length?'Why the evidence is inconclusive':'How the evidence compares'}</h2>
     {warnings.some(w=>w!==summary)&&<ul>{warnings.filter(w=>w!==summary).map(w=><li key={w}>{w}</li>)}</ul>}
@@ -334,6 +363,7 @@ function CompletedReport({study,activity,activityLink}:{study:Study;activity:Rea
    </article>
    {nextTest&&<><h2>What would resolve the question?</h2><p>{nextTest}</p></>}
   </section>:tab===1?<>
+   <EvidenceSummary items={[...discovery.evidence,...final.evidence]}/>
    <Findings findings={study.chosenHypothesisId?discovery.findings.map((f:Finding)=>({...f,selected:f.id===study.chosenHypothesisId})):discovery.findings} papers={study.papers} evidence={discovery.evidence}/>
    <EvidenceList items={final.evidence.filter((item:Citation)=>!discovery.evidence.some((prior:Citation)=>prior.id===item.id))} label="Order 2 evidence"/>
   </>:tab===2?<section>
@@ -345,7 +375,7 @@ function CompletedReport({study,activity,activityLink}:{study:Study;activity:Rea
     </div>)}
    </div>
    {activity}
-  </section>:<Sources papers={sources}/>}
+  </section>:<Sources papers={sources} evidence={dossierEvidence}/>}
  </main>
 }
 

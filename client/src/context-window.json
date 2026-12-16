@@ -2,6 +2,7 @@
   "title": "How much of an AI model’s context window can it actually use?",
   "question": "How much of an AI model’s context window can it actually use?",
   "summary": "RULER reports that only half of the evaluated models sustained satisfactory performance at 32K despite claiming at least 32K context. Overall accuracy can fall as inputs grow even while the gap between middle and edge accuracy shrinks. The cited comparisons cannot establish where that gap peaks as a fraction of the context window.",
+  "model": "subq-savant-1.4",
   "assessment": "INCONCLUSIVE",
   "proposedStatus": "REFUTED",
   "comparison": "CONDITIONAL",
@@ -11,6 +12,19 @@
     "The contradiction label refers to original evidence. It cannot serve as an external counterexample."
   ],
   "comparisonExplanation": "The original study measured the middle penalty at different fractions of each model’s context window. The challenge papers used different tasks and reported absolute lengths or evidence positions. They do not establish whether that penalty peaks before or after the halfway point.",
+  "revision": {
+    "hypothesisId": "H-1",
+    "proposedStatus": "REFUTED",
+    "publishedStatus": "INCONCLUSIVE",
+    "revisedClaim": "At fixed context length, competing or interfering statements can degrade retrieval far more than neutral filler, and attention mass on the evidence predicts that loss better than nominal context length does.",
+    "revisedScope": "Applies to length-matched key-value retrieval in the tested open instruction-tuned models; it does not establish that raw token length is harmless in all long-context reasoning tasks.",
+    "changedBecause": "The frozen H-1 conjunctively predicted that (i) advertised windows overstate usable context, with failure well before the limit, and (ii) the lost-in-the-middle regime is strongest only up to about half the window. Re-testing H-1 independently against A and B REFUTES clause (ii) and leaves clause (i) supported only directionally. In A, O1-1-2 reports the LiM effect as strongest at relative input length Lrel <= 0.5 across models with different context windows. In B, the matched evidence that does vary relative position -- the Ref-Long and LongReason evaluations -- does not reproduce a maximum confined to half the window: at 40K-token inputs, well inside advertised windows, none of the evaluated LCLMs exceeded 20.00% exact accuracy, and accuracy keeps falling as input length grows rather than recovering after Lrel = 0.5. The incompatible outcome for clause (ii) is therefore a continued decline, not a post-half-window recovery: more of the window is usable in the weak sense that accuracy does not jump back after half, and the middle penalty is not bounded to the first half. B also complicates the 'length overstates usable context' reading because it shows the loss is driven by competition among evidence-like statements at fixed length, not by length alone. O1-1-1's finding that only half of evaluated models maintained satisfactory performance at 32K remains a directional support for clause (i), but H-1's conjunction is no longer tenable as stated.",
+    "residualUncertainty": "HIGH",
+    "validationReasons": [
+      "no direct counterexample"
+    ],
+    "nextTest": "For each model, test the same task at 25%, 50%, 75% and 100% of its available input window. At each length, move the same evidence between the beginning, middle and end while keeping distractor count and content type fixed. Report overall accuracy separately from the gap between average edge accuracy and middle accuracy. Compare the gap across lengths with uncertainty intervals."
+  },
   "findings": [
     {
       "id": "H-1",
@@ -43,9 +57,32 @@
       "title": "RULER: What's the Real Context Size of Your Long-Context Language Models?",
       "url": "https://arxiv.org/abs/2404.06654v3",
       "integrity": "NORMALIZED",
+      "quote": "While these models all claim context sizes of 32K tokens or greater, only half of them can maintain satisfactory performance at the length of 32K.",
+      "blockId": "p0001",
+      "startOffsetUtf16": 1322,
+      "endOffsetUtf16": 1468,
+      "contextBefore": "…from context. We evaluate 17\nlong-context LMs with 13 representative tasks in R ULER. Despite achieving\nnearly perfect accuracy in the vanilla NIAH test, almost all models exhibit large performance drops as the context length increases.",
+      "contextAfter": "Our analysis\nof Yi-34B, which supports context length of 200K, reveals large room for\nimprovement as we increase input length and task complexity. We open\nsource R ULER to spur comprehensive evaluation of long-context LMs.\n\n1…",
       "findingId": "H-1",
       "relation": "SUPPORTS",
-      "rationale": "This is a measured model-level result, not merely a benchmark proposal: the claim of 32K or more is contrasted with a satisfaction threshold."
+      "semanticSupport": "DIRECT",
+      "rationale": "This is a measured model-level result, not merely a benchmark proposal: the claim of 32K or more is contrasted with a satisfaction threshold.",
+      "kind": "METHOD",
+      "lineage": {
+        "kind": "UNKNOWN",
+        "dataset": null,
+        "relatedDocumentIds": [],
+        "explanation": "The document introduces RULER as a synthetic benchmark and evaluates 17 long-context models with 13 tasks at lengths from 4K to 128K."
+      },
+      "conditions": [
+        {
+          "name": "context_length",
+          "value": "at the length of 32K",
+          "unit": null,
+          "page": 1,
+          "missingReason": null
+        }
+      ]
     },
     {
       "id": "O1-1-2",
@@ -56,9 +93,32 @@
       "title": "Positional Biases Shift as Inputs Approach Context Window Limits",
       "url": "https://arxiv.org/abs/2508.07479v1",
       "integrity": "NORMALIZED",
+      "quote": "the LiM effect (LiMi) is strongest when Lrel ≤ 0.5, across models with varying context window sizes.",
+      "blockId": "p0007",
+      "startOffsetUtf16": 2697,
+      "endOffsetUtf16": 2797,
+      "contextBefore": "…trends across datasets and models, so we present averaged results in Figure\n3. We analyze retrieval and reasoning separately. Figure 3 shows the resulting PriMi, ReCi,\nand LiMi curves for retrieval and reasoning.\nResults. From Figure 3,",
+      "contextAfter": "Beyond this relative input length, the LiM effect declines\nsharply. This finding helps reconcile earlier research: works that tested LiM on shorter\nsequences possibly observed it because they stayed below the 50% threshold, whereas…",
       "findingId": "H-1",
       "relation": "SUPPORTS",
-      "rationale": "This provides the relative-length framing that makes RULER's absolute 32K threshold interpretable: the relevant regime is a fraction of the window, not a fixed token count."
+      "semanticSupport": "DIRECT",
+      "rationale": "This provides the relative-length framing that makes RULER's absolute 32K threshold interpretable: the relevant regime is a fraction of the window, not a fixed token count.",
+      "kind": "REPORTED_CLAIM",
+      "lineage": {
+        "kind": "UNKNOWN",
+        "dataset": null,
+        "relatedDocumentIds": [],
+        "explanation": "The paper evaluates six open-source instruction-tuned models on MonoRel, PIR, RuleTaker and BoxTracker minimal pairs at relative input lengths from 0.06 to 1.0."
+      },
+      "conditions": [
+        {
+          "name": "context_length",
+          "value": "when Lrel ≤ 0.5",
+          "unit": null,
+          "page": 7,
+          "missingReason": null
+        }
+      ]
     },
     {
       "id": "O1-2-1",
@@ -69,9 +129,32 @@
       "title": "Length Is Cheap, Competition Is Not: Attention Predicts Context Rot in Retrieval",
       "url": "https://arxiv.org/abs/2611.04169v1",
       "integrity": "NORMALIZED",
+      "quote": "Statements in the format of the evidence, placed at the same positions, drop it to 0.11 to 0.21.",
+      "blockId": "p0001",
+      "startOffsetUtf16": 567,
+      "endOffsetUtf16": 663,
+      "contextBefore": "…is length. We show that,\nfor retrieval, length is cheap and competition is not. On five open models (0.5B to 3B parameters,\nfour families), neutral filler costs nothing: accuracy stays at 0.97 to 1.00, up to 32K tokens on\nQwen2.5-1.5B.",
+      "contextAfter": "A single statement that gives the queried key a rival value multiplies the loss\nby 9 to 110, and every additional rival adds to it. Inside the model, one quantity tracks the\nfailure: the attention mass left on the evidence. Across 126,473…",
       "findingId": "H-2",
       "relation": "SUPPORTS",
-      "rationale": "The comparison is explicitly length-matched: only the content of the surrounding statements changes."
+      "semanticSupport": "DIRECT",
+      "rationale": "The comparison is explicitly length-matched: only the content of the surrounding statements changes.",
+      "kind": "REPORTED_CLAIM",
+      "lineage": {
+        "kind": "UNKNOWN",
+        "dataset": null,
+        "relatedDocumentIds": [],
+        "explanation": "The task hides one key-value evidence statement in Paul Graham essays and varies context length from 512 to 32K tokens on five open models from four families."
+      },
+      "conditions": [
+        {
+          "name": "context_length",
+          "value": "at the same positions",
+          "unit": null,
+          "page": 1,
+          "missingReason": null
+        }
+      ]
     },
     {
       "id": "O1-2-2",
@@ -82,9 +165,32 @@
       "title": "Unable to Forget: Proactive Interference Reveals Working Memory Limits in LLMs Beyond Context Length",
       "url": "https://arxiv.org/abs/2506.08184v3",
       "integrity": "NORMALIZED",
+      "quote": "whereas the nominal length of the context window has no significant effect",
+      "blockId": "p0002",
+      "startOffsetUtf16": 3848,
+      "endOffsetUtf16": 3922,
+      "contextBefore": "…Endurance Score (IES) to quantify a model’s ability\nto resist proactive interference. Statistical analyses across\na broad range of LLMs show that larger models (i.e., with\nhigher parameter counts) achieve substantially higher IES,",
+      "contextAfter": ". In other words, an LLM’s resilience to interference depends primarily on its overall representational\ncapacity, not on how many tokens it can process.\n\nNotably, humans demonstrate high accuracy on these tasks.\nIn contrast, our…",
       "findingId": "H-2",
       "relation": "SUPPORTS",
-      "rationale": "It independently reports that a larger context window does not buy resistance to interference, consistent with the attention-competition account."
+      "semanticSupport": "DIRECT",
+      "rationale": "It independently reports that a larger context window does not buy resistance to interference, consistent with the attention-competition account.",
+      "kind": "REPORTED_CLAIM",
+      "lineage": {
+        "kind": "UNKNOWN",
+        "dataset": null,
+        "relatedDocumentIds": [],
+        "explanation": "The authors introduce PI-LLM, a sequential key-value update task with semantically similar overwritten values, and compute an Interference Endurance Score from accuracy versus update count."
+      },
+      "conditions": [
+        {
+          "name": "context_length",
+          "value": "the nominal length of the context window",
+          "unit": null,
+          "page": 2,
+          "missingReason": null
+        }
+      ]
     },
     {
       "id": "O2-1",
@@ -95,9 +201,32 @@
       "title": "Lost in the Middle: An Emergent Property from Information Retrieval Demands in LLMs",
       "url": "https://arxiv.org/abs/2510.10276v1",
       "integrity": "NORMALIZED",
+      "quote": "information near the center of the context window",
+      "blockId": "p0001",
+      "startOffsetUtf16": 2174,
+      "endOffsetUtf16": 2223,
+      "contextBefore": "…positional bias observed\nin LLMs.\n\n1\n\nIntroduction\n\nWhen answering questions over exceedingly long context information, Large Language Models (LLMs) exhibit a\n“lost-in-the-middle” phenomenon in which accuracy drops significantly for",
+      "contextAfter": "[Liu et al., 2023]. This phenomenon is strikingly similar to serial position effects found in human memory\nliterature (Figure 1), where people preferentially recall items from the beginning (primacy) and end (recency) of a\nstudy list with…",
       "findingId": "H-1",
       "relation": "SUPPORTS",
-      "rationale": "This establishes a center-of-context penalty but does not locate it relative to the window size, so it supports the general LiM phenomenon rather than the half-window bound."
+      "semanticSupport": "DIRECT",
+      "rationale": "This establishes a center-of-context penalty but does not locate it relative to the window size, so it supports the general LiM phenomenon rather than the half-window bound.",
+      "kind": "REPORTED_CLAIM",
+      "lineage": {
+        "kind": "UNKNOWN",
+        "dataset": null,
+        "relatedDocumentIds": [],
+        "explanation": "Separate B paper with its own models and tasks; it shares only the broad LiM construct with O1-1-2, so agreement is convergent rather than independent replication of the same measurement."
+      },
+      "conditions": [
+        {
+          "name": "context_length",
+          "value": "center of the context window",
+          "unit": null,
+          "page": 1,
+          "missingReason": null
+        }
+      ]
     },
     {
       "id": "O2-2",
@@ -108,9 +237,32 @@
       "title": "Lost in the Middle, and In-Between: Enhancing Language Models' Ability to Reason Over Long Contexts in Multi-Hop QA",
       "url": "https://arxiv.org/abs/2412.10079v1",
       "integrity": "EXACT",
+      "quote": "not only with respect to the distance of information",
+      "blockId": "p0001",
+      "startOffsetUtf16": 1350,
+      "endOffsetUtf16": 1402,
+      "contextBefore": "…inputs. Here,\nwe demonstrate the effects of the \"lost in the\nmiddle\" problem in the multi-hop question answering setting — in which multiple reasoning\n\"hops\" over disconnected documents are required — and show that performance degrades",
+      "contextAfter": "from the edges of the context, but also between pieces of information. Additionally, we\nexperiment with means of alleviating the problem by reducing superfluous document contents\nthrough knowledge graph triple extraction and…",
       "findingId": "H-1",
       "relation": "SUPPORTS",
-      "rationale": "This extends the position effect from single-hop retrieval to multi-hop reasoning, supporting the general claim that position matters, but it provides no relative-length sweep to test the half-window clause."
+      "semanticSupport": "DIRECT",
+      "rationale": "This extends the position effect from single-hop retrieval to multi-hop reasoning, supporting the general claim that position matters, but it provides no relative-length sweep to test the half-window clause.",
+      "kind": "REPORTED_CLAIM",
+      "lineage": {
+        "kind": "UNKNOWN",
+        "dataset": null,
+        "relatedDocumentIds": [],
+        "explanation": "Separate B paper and separate benchmark; no indicated data reuse from O1-1-2, although both belong to the same broader synthetic long-context evaluation family."
+      },
+      "conditions": [
+        {
+          "name": "context_length",
+          "value": "distance of information",
+          "unit": null,
+          "page": 1,
+          "missingReason": null
+        }
+      ]
     },
     {
       "id": "O2-3",
@@ -121,9 +273,32 @@
       "title": "Ref-Long: Benchmarking the Long-context Referencing Capability of Long-context Language Models",
       "url": "https://arxiv.org/abs/2507.09506v2",
       "integrity": "NORMALIZED",
+      "quote": "above 20.00% when input lengths reach 40K tokens",
+      "blockId": "p0007",
+      "startOffsetUtf16": 3039,
+      "endOffsetUtf16": 3087,
+      "contextBefore": "…its stronger capability in\nreferencing natural language keys. Furthermore,\nall LCLMs exhibit decreasing performance as input length increases, reaffirming the findings in Figure 2. Notably, none of the LCLMs achieve Ex Acc\nscores",
+      "contextAfter": ", falling largely short of their claimed maximum input capabilities. Overall, we conclude that\nLCLMs’ lack of referencing capability occurs\non both incoherent and coherent documents, further emphasizing the severity of this issue.…",
       "findingId": "H-1",
       "relation": "SUPPORTS",
-      "rationale": "This supports early failure relative to advertised maximum input lengths, but it is a referencing benchmark result and does not show where the LiM maximum lies."
+      "semanticSupport": "DIRECT",
+      "rationale": "This supports early failure relative to advertised maximum input lengths, but it is a referencing benchmark result and does not show where the LiM maximum lies.",
+      "kind": "REPORTED_CLAIM",
+      "lineage": {
+        "kind": "UNKNOWN",
+        "dataset": null,
+        "relatedDocumentIds": [],
+        "explanation": "Separate B paper with 13 LCLMs; it is directionally consistent with O1-1-1 but uses a different benchmark and metric, so the two should not be pooled as one estimate."
+      },
+      "conditions": [
+        {
+          "name": "context_length",
+          "value": "40K tokens",
+          "unit": null,
+          "page": 7,
+          "missingReason": null
+        }
+      ]
     }
   ],
   "papers": [
@@ -2067,7 +2242,8 @@
       "endedAt": "2026-12-15T17:22:05.290Z",
       "reasoningEffort": "high",
       "promptSha256": "3365637afc9801c637c18847fdef9606f335af22c0e1782f650f3f6369260868",
-      "schemaSha256": "9699d8711b77c92407cea73bad2b286dfe1a1d391b9a90ac929fbe3ba123874d"
+      "schemaSha256": "9699d8711b77c92407cea73bad2b286dfe1a1d391b9a90ac929fbe3ba123874d",
+      "requestSha256": "0b088b0e9a77b609ca3390db6dd10d5b385266216a9dddbe43e56377c020692f"
     },
     {
       "stage": "ORDER2",
@@ -2079,9 +2255,112 @@
       "endedAt": "2026-12-15T18:17:53.867Z",
       "reasoningEffort": "max",
       "promptSha256": "4c78e4a98ea2aa6dffec4f6ca43ad753b40d2a6cc68355881a00915381d50365",
-      "schemaSha256": "ad41c7a699ed0674298980d40644ac1d48f349e51188ace9dbcda7df67b4b502"
+      "schemaSha256": "ad41c7a699ed0674298980d40644ac1d48f349e51188ace9dbcda7df67b4b502",
+      "requestSha256": "d3ae789481ab496569684cd806b019aae0d63bf3e17e399fb36466b5adec1a22"
     }
   ],
+  "comparisons": [
+    {
+      "id": "C-1",
+      "observationIds": [
+        "O1-1-1",
+        "O1-1-2"
+      ],
+      "materialConditionNames": [
+        "context_length"
+      ],
+      "status": "COMPARABLE",
+      "explanation": "Both studies vary input length systematically and measure downstream accuracy, though on different model sets and task suites."
+    },
+    {
+      "id": "C-2",
+      "observationIds": [
+        "O1-2-1",
+        "O1-2-2"
+      ],
+      "materialConditionNames": [
+        "context_length"
+      ],
+      "status": "COMPARABLE",
+      "explanation": "Both studies manipulate the amount or similarity of in-context information while measuring retrieval accuracy; neither intervenes causally on the attention mass."
+    },
+    {
+      "id": "C2-1",
+      "observationIds": [
+        "O1-1-1",
+        "O1-1-2",
+        "O2-1",
+        "O2-2",
+        "O2-3"
+      ],
+      "materialConditionNames": [
+        "context_length",
+        "task",
+        "model_size",
+        "metric_definition",
+        "protocol"
+      ],
+      "status": "COMPARABLE",
+      "explanation": "The comparison is only partially matched. O1-1-2 varies input length as a fraction of each model's window but uses minimal-pair reasoning probes; the B evidence varies absolute task length on Ref-Long and LongReason and reports exact-match or accuracy on different benchmarks. Both measure long-context task accuracy, but they do not share the same length normalization or task family, so the B results can undercut the generality of the half-window claim without providing a like-for-like numeric contradiction. No B document directly re-runs the Veseli relative-length protocol."
+    }
+  ],
+  "searchAudit": {
+    "queries": [
+      {
+        "query": "effective context length",
+        "intent": "SUPPORT",
+        "rationale": "Directly names the quantity being audited.",
+        "attempts": 3,
+        "firstAt": "2026-12-15T17:22:06.060Z",
+        "lastAt": "2026-12-15T17:22:23.913Z",
+        "candidates": 19,
+        "error": null
+      },
+      {
+        "query": "perfect needle retrieval",
+        "intent": "DISCONFIRM",
+        "rationale": "A finding of perfect retrieval at all positions and lengths would weaken the claim.",
+        "attempts": 2,
+        "firstAt": "2026-12-15T17:22:27.433Z",
+        "lastAt": "2026-12-15T17:22:31.210Z",
+        "candidates": 20,
+        "error": null
+      },
+      {
+        "query": "lost in middle",
+        "intent": "SUPPORT",
+        "rationale": "Directly targets the positional middle-drop phenomenon; likely finds evidence that lost-in-the-middle is strongest at moderate input fractions.",
+        "attempts": 2,
+        "firstAt": "2026-12-15T17:30:01.962Z",
+        "lastAt": "2026-12-15T17:30:11.393Z",
+        "candidates": 20,
+        "error": null
+      },
+      {
+        "query": "synthetic long context",
+        "intent": "SUPPORT",
+        "rationale": "Targets controlled synthetic long-input evaluations; likely finds reports that models degrade well before advertised context limits.",
+        "attempts": 1,
+        "firstAt": "2026-12-15T17:30:17.745Z",
+        "lastAt": "2026-12-15T17:30:17.745Z",
+        "candidates": 20,
+        "error": null
+      },
+      {
+        "query": "full context utilization",
+        "intent": "DISCONFIRM",
+        "rationale": "Seeks evidence that models use the full window, or that positional bias is not bounded near half-window occupancy.",
+        "attempts": 1,
+        "firstAt": "2026-12-15T17:30:23.442Z",
+        "lastAt": "2026-12-15T17:30:23.442Z",
+        "candidates": 20,
+        "error": null
+      }
+    ],
+    "order1Hash": "a5871a416e89d0b170c3e7d08578f7cf1527b2bdca80325e3595a633c50e543c",
+    "externalCorpus": "73eacaffb725fe5645cf1db6b1b6b4e5a38e118be0d6976a3d91a80017504b01",
+    "externalFrozenAt": "2026-12-15T18:17:53.902Z"
+  },
   "pages": 2628,
   "nextTest": {
     "question": "Does middle-context loss peak at or before half of each model's advertised window when input length is varied for a fixed task and fixed number of competing statements?",
@@ -2095,6 +2374,7 @@
   "limitations": [
     "The selected papers cover different models and tasks. They cannot establish a universal usable context percentage.",
     "The challenge read 29 additional papers and cited three external observations.",
+    "External search was bounded to the executed query plan. A null result would be a limitation, not proof that no counterexample exists.",
     "This literature review did not run a controlled context benchmark. Human review is pending."
   ],
   "attemptNote": "An earlier Order 2 request ended with a transport error and unknown usage. A second attempt stopped before dispatch. The completed retry produced this report.",
