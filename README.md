@@ -4,7 +4,7 @@
 
 SecondOrder uses **SubQ Savant 1.4’s long context** to test a research finding against new evidence. Savant reads the extracted text of every selected paper together, proposes findings, then revisits one claim with a larger collection. You can follow each cited observation back to the source page.
 
-Built for **Contextmaxxing · Best Document Intelligence**.
+A document-intelligence workstation for researchers reconciling evidence across whole paper collections.
 
 [Read the recorded study (PDF)](docs/context-window.pdf) · [Inspect the study data (JSON)](client/src/context-window.json) · [Run locally](#run-locally)
 
