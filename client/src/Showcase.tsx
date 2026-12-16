@@ -6,6 +6,7 @@ import './showcase.css'
 
 const fmt=(n:number)=>n.toLocaleString('en-US')
 const label=(value:string)=>value.charAt(0)+value.slice(1).toLowerCase().replaceAll('_',' ')
+const findingLabel=(id:string)=>'Hypothesis '+id.replace(/^H-/,'')
 const day=(iso:string)=>new Date(iso).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'})
 const stamp=(iso:string)=>new Date(iso).toLocaleString('en-GB',{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'})
 const duration=(from:string,to:string)=>{
@@ -42,7 +43,7 @@ function dossierMarkdown(){
   '## Summary','',data.summary,'',
   '## Findings','',
   ...data.findings.flatMap(finding=>[
-   `### ${finding.id} · ${finding.title}`,'',finding.claim,'',
+   `### ${findingLabel(finding.id)} (${finding.id}) · ${finding.title}`,'',finding.claim,'',
    ...(evidenceByFinding.get(finding.id)??[]).flatMap(item=>[
     `- **${item.id}** · ${item.stage==='ORDER1'?'Order 1':'Order 2'} · Savant: ${item.relation.toLowerCase()} · text match: ${item.integrity.toLowerCase()} · [${item.paper} p. ${item.page}](https://arxiv.org/pdf/${item.paper}#page=${item.page})`,
     `  > “${item.quote}”`,
@@ -99,9 +100,8 @@ function Glance(){
 function FindingIndex({jump}:{jump:(tab:number,id:string)=>void}){
  return <nav className="findingIndex" aria-label="Findings">
   {data.findings.map(finding=><button key={finding.id} onClick={()=>jump(1,'finding-'+finding.id)}>
-   <b>{finding.id}</b>
+   <small>{findingLabel(finding.id)} · {evidenceByFinding.get(finding.id)?.length??0} observations{finding.selected?' · challenged in Order 2':''}{finding.selected&&data.revision?' · '+label(data.revision.publishedStatus):''}</small>
    <span>{finding.title}</span>
-   <small>{evidenceByFinding.get(finding.id)?.length??0} observations{finding.selected?' · challenged in Order 2':''}{finding.selected&&data.revision?' · '+label(data.revision.publishedStatus):''}</small>
   </button>)}
  </nav>
 }
@@ -179,7 +179,7 @@ function EvidenceCard({item,jump}:{item:Evidence;jump:(tab:number,id:string)=>vo
   <div className="evidenceMeta">
    <button className="linkButton" onClick={()=>jump(3,'source-'+item.paper)}>{item.paper} · p. {item.page}</button>
    <span>{item.stage==='ORDER1'?'Order 1 · primary corpus':'Order 2 · external evidence'}</span>
-   <button className="linkButton" onClick={()=>jump(1,'finding-'+item.findingId)}>Linked finding {item.findingId}</button>
+   <button className="linkButton" onClick={()=>jump(1,'finding-'+item.findingId)}>Linked finding · {findingLabel(item.findingId)}</button>
   </div>
   {item.contextBefore||item.contextAfter?<details className="context"><summary>Surrounding text</summary>
    <p>{item.contextBefore} <mark>{item.quote}</mark> {item.contextAfter}</p>
@@ -217,7 +217,7 @@ function EvidenceTrace({finding,jump}:{finding:typeof data.findings[number];jump
    <div className="traceNode claimNode"><small>FROZEN CLAIM</small><strong>{finding.id} · {finding.title}</strong></div>
    {primary.length>0&&<ul className="traceList">{primary.map(node)}</ul>}
    {comparison&&<div className="traceNode"><small>ORDER 1 COMPARISON</small><strong>{comparison.id} · {label(comparison.status)}</strong><span>{comparison.observationIds.join(' · ')}</span></div>}
-   <div className="traceNode revisionNode"><small>REVISION AFTER ORDER 2</small><strong>{label(data.revision.proposedStatus)} → {label(data.revision.publishedStatus)}</strong><span>{data.revision.hypothesisId} · {external.length} new external observations</span></div>
+   <div className="traceNode revisionNode"><small>REVISION AFTER ORDER 2</small><strong>{label(data.revision.proposedStatus)} → {label(data.revision.publishedStatus)}</strong><span>{findingLabel(data.revision.hypothesisId)} · {external.length} new external observations</span></div>
    {external.length>0&&<ul className="traceList">{external.map(node)}</ul>}
   </div>
   <p className="traceLimit">Edges come from the stored relations and revision. This is not a model-attention map, and papers are not independent evidence merely because they have different IDs.</p>
@@ -226,7 +226,7 @@ function EvidenceTrace({finding,jump}:{finding:typeof data.findings[number];jump
 
 function FindingsEvidence({jump}:{jump:(tab:number,id:string)=>void}){
  return <div className="evidenceFindings">{data.findings.map(finding=><article key={finding.id} id={'finding-'+finding.id}>
-  <small>{finding.id}　/　{finding.selected?'SELECTED FOR CHALLENGE':'NOT CHALLENGED'}</small>
+  <small>{findingLabel(finding.id)}　/　{finding.selected?'SELECTED FOR CHALLENGE':'NOT CHALLENGED'}</small>
   <h2>{finding.title}</h2><p>{finding.claim}</p>
   <p className="findingCount">{evidenceByFinding.get(finding.id)?.length??0} linked observations · {new Set((evidenceByFinding.get(finding.id)??[]).map(item=>item.paper)).size} distinct papers</p>
   {(evidenceByFinding.get(finding.id)??[]).map(item=><EvidenceCard key={item.id} item={item} jump={jump}/>)}
@@ -383,6 +383,7 @@ export function Showcase(){
    download={data} markdown={dossierMarkdown()}/>
   {tab===0?<Conclusion jump={jump}/>:tab===1?<section>
    <h2>Trace the findings</h2><p>Statements below paraphrase Savant’s structured observations. Each card shows the verbatim quote that anchored the observation, the text-match result, and Savant’s separate interpretation. A matching citation anchors text to a source page; it does not establish that the paper supports the interpretation.</p>
+   <p className="idLegend">IDs: <b>H</b> hypothesis · <b>O1</b> Order 1 observation · <b>O2</b> Order 2 observation. For example, O1-1-2 is Order 1, hypothesis 1, observation 2.</p>
    <IntegritySummary/>
    <FindingsEvidence jump={jump}/>
   </section>:tab===2?<Requests/>:<Sources evidence={data.evidence} jump={jump}/>}
