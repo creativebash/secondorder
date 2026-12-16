@@ -312,3 +312,5 @@
 .lineageNote b{display:block;font:9px 'DM Mono',monospace;letter-spacing:.5px;text-transform:uppercase;color:#71857c}
 .idLegend{margin:6px 0 14px;font-size:12px;line-height:1.5;color:#6b7f77}
 .idLegend b{font:10px 'DM Mono',monospace;color:#4d6a5f}
+.reportMeta a{color:#266359;text-decoration-color:#9bbfa8;text-underline-offset:3px}
+.reportMeta a:hover{text-decoration-thickness:2px}

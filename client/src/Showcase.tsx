@@ -316,7 +316,7 @@ function SearchAudit(){
 
 function Requests(){
  return <section className="requestView"><h2>Two completed reviews</h2>
-  <p>Order 1 read all {primaryCount} primary papers. Order 2 reread them with {externalCount} new papers and the frozen finding. SubQ reported the token counts below for the two completed reviews.</p>
+  <p>Order 1 read all {primaryCount} primary papers. Order 2 reread them with {externalCount} new papers and the frozen finding. Subquadratic reported the token counts below for the two completed reviews.</p>
   <div className="requestGrid">{data.calls.map((call,i)=><article key={call.stage}>
    <small>ORDER {i+1}　/　{call.papers} PAPERS IN REQUEST</small>
    <h2>{fmt(call.inputTokens)}</h2><p>measured input tokens</p>
@@ -406,7 +406,7 @@ export function ReportHeader({title,question,primary,external,pages,tokens,tab,s
    {pages!==undefined&&<span>{fmt(pages)} extracted pages</span>}
    {tokens!==undefined&&<span>{fmt(tokens)} input tokens across both reviews</span>}
   </div>
-  {(recordedAt||model)&&<p className="reportMeta">{model&&<>Model <b>{model}</b></>}{recordedAt&&<> · Recorded <time dateTime={recordedAt}>{day(recordedAt)}</time></>} · Human review pending</p>}
+  {(recordedAt||model)&&<p className="reportMeta">{model&&<>Model <b>{model}</b> by </>}<a href="https://subq.ai" target="_blank" rel="noreferrer">Subquadratic ↗</a>{recordedAt&&<> · Recorded <time dateTime={recordedAt}>{day(recordedAt)}</time></>} · Human review pending</p>}
   <div className="switch">{tabs.map((name,index)=><button key={name} aria-pressed={tab===index} onClick={()=>show(index)}>{name}</button>)}</div>
  </>
 }
