@@ -331,3 +331,80 @@ test('a cancelled dispatched run does not close the study, so the operator can p
   assert.match(((await response.json()) as any).error,/Live inference disabled/)
  }finally{rmSync(root,{recursive:true,force:true})}
 })
+
+test('researcher notes, open questions and reviews append to the dossier with a validated target',async()=>{
+ const root=mkdtempSync(tmpdir()+'/so-notes-')
+ try{
+  const api=workspace(root)
+  const post=(path:string,body:unknown)=>api.request(path,{method:'POST',headers:{'X-SecondOrder':'workspace'},body:JSON.stringify(body)})
+  const id=((await (await post('/workspace',{title:'Notes',question:'Fixture question'})).json()) as any).id
+  assert.equal((await post('/workspace/'+id+'/notes',{kind:'OPEN_QUESTION',targetId:'dossier',text:'Find a matched peak sweep.'})).status,201)
+  assert.equal((await post('/workspace/'+id+'/notes',{kind:'REVIEW',targetId:'dossier',outcome:'REJECTED',text:'The external set does not test the frozen outcome.'})).status,201)
+  assert.equal((await post('/workspace/'+id+'/notes',{kind:'REVIEW',targetId:'dossier',text:'No outcome.'})).status,422)
+  assert.equal((await post('/workspace/'+id+'/notes',{kind:'NOTE',targetId:'H-9',text:'Unknown target.'})).status,422)
+  assert.equal((await post('/workspace/'+id+'/notes',{kind:'NOTE',targetId:'dossier',text:'   '})).status,422)
+  const state=await (await api.request('/workspace/'+id)).json() as any
+  assert.equal(state.notes.length,2)
+  assert.equal(state.notes[0].text,'Find a matched peak sweep.')
+  assert.equal(state.notes[1].outcome,'REJECTED')
+  assert.deepEqual(state.noteTargets,['dossier'])
+ }finally{rmSync(root,{recursive:true,force:true})}
+})
+
+test('triage assessments attach to the candidate papers and keep every candidate visible',async()=>{
+ const root=mkdtempSync(tmpdir()+'/so-triage-')
+ try{
+  const id=randomUUID(),discoveryId=randomUUID(),primary='2401.10001v1',external='2501.10001v1'
+  save(root+'/'+id+'/draft.json',{id,title:'Triage',question:'Does the finding hold?',created:'2026-12-17T09:00:00.000Z',papers:[primary]})
+  const snapshot={question:'Does the finding hold?',hypotheses:[{id:'H-1',title:'Frozen finding',claim:'Claim',scope:'Scope',falsificationCriteria:['criterion'],evidence:[]}],selectedHypothesisIds:['H-1'],receiptIds:[discoveryId],candidates:[{id:'H-1',reasons:[]}]}
+  save(root+'/'+id+'/data/runs/'+discoveryId+'/order1.json',{...snapshot,hash:hash(snapshot)})
+  save(root+'/'+id+'/choice.json',{runId:discoveryId,hypothesisId:'H-1',at:'2026-12-17T09:01:00.000Z'})
+  const record=(stage:string,order:number,created:string,result:unknown)=>{
+   const jobId=randomUUID(),dir=root+'/'+id+'/jobs/'+jobId
+   save(dir+'/job.json',{id:jobId,studyId:id,stage,order,created,selection:[external],fingerprint:hash(jobId)})
+   save(dir+'/00000001.event',{kind:'COMPLETED',at:created,result})
+   return jobId
+  }
+  record('discover',1,'2026-12-17T09:02:00.000Z',{runId:discoveryId,findings:[{id:'H-1',title:'Frozen finding',claim:'Claim',selected:true}],evidence:[],candidates:[{id:external,title:'External candidate',abstract:'Tests the claim.'}]})
+  record('triage',2,'2026-12-17T09:03:00.000Z',{order:2,summary:'One direct test and one unrelated paper.',assessments:[{id:external,verdict:'DIRECT_TEST',comparability:'LIKELY_MATCHED',lineage:'UNKNOWN',role:'DISCONFIRM',reason:'Measures the frozen outcome.'}],querySuggestions:[]})
+  const state=await (await workspace(root).request('/workspace/'+id)).json() as any
+  assert.equal(state.order,2)
+  assert.equal(state.chosenHypothesisId,'H-1')
+  assert.equal(state.triageSummary,'One direct test and one unrelated paper.')
+  const option=state.options.find((item:any)=>item.id===external)
+  assert.equal(option.triage.verdict,'DIRECT_TEST')
+  assert.equal(option.triage.role,'DISCONFIRM')
+  assert.equal(state.options.length,1)
+ }finally{rmSync(root,{recursive:true,force:true})}
+})
+
+test('a completed challenge can be reopened for a follow-up and closes again after it completes',async()=>{
+ const root=mkdtempSync(tmpdir()+'/so-follow-up-')
+ try{
+  const id=randomUUID(),discoveryId=randomUUID(),primary='2401.10001v1',external='2501.10001v1'
+  save(root+'/'+id+'/draft.json',{id,title:'Follow up',question:'Does the finding hold?',created:'2026-12-17T09:00:00.000Z',papers:[primary]})
+  const snapshot={question:'Does the finding hold?',hypotheses:[{id:'H-1'}],selectedHypothesisIds:['H-1'],receiptIds:[discoveryId],candidates:[{id:'H-1',reasons:[]}]}
+  save(root+'/'+id+'/data/runs/'+discoveryId+'/order1.json',{...snapshot,hash:hash(snapshot)})
+  save(root+'/'+id+'/choice.json',{runId:discoveryId,hypothesisId:'H-1',at:'2026-12-17T09:01:00.000Z'})
+  const record=(stage:string,order:number,created:string,result:unknown)=>{
+   const jobId=randomUUID(),dir=root+'/'+id+'/jobs/'+jobId
+   save(dir+'/job.json',{id:jobId,studyId:id,stage,order,created,selection:[],fingerprint:hash(jobId)})
+   save(dir+'/00000001.event',{kind:'COMPLETED',at:created,result})
+  }
+  record('prepare',1,'2026-12-17T09:01:30.000Z',{order:1,documents:[{id:primary}],ready:true})
+  record('discover',1,'2026-12-17T09:02:00.000Z',{runId:discoveryId,findings:[{id:'H-1',selected:true,claim:'Frozen'}],evidence:[],candidates:[]})
+  record('prepare',2,'2026-12-17T09:03:00.000Z',{order:2,documents:[{id:external}],ready:true})
+  record('challenge',2,'2026-12-17T09:04:00.000Z',{revision:{hypothesisId:'H-1',status:'INCONCLUSIVE',proposedStatus:'REFUTED'}})
+  let state=await (await workspace(root).request('/workspace/'+id)).json() as any
+  assert.equal(state.closed,true)
+  assert.equal(state.followUpOpen,false)
+  assert.equal((await workspace(root).request('/workspace/'+id+'/follow-up',{method:'POST',headers:{'X-SecondOrder':'workspace'}})).status,201)
+  state=await (await workspace(root).request('/workspace/'+id)).json() as any
+  assert.equal(state.closed,false)
+  assert.equal(state.followUpOpen,true)
+  record('challenge',2,new Date(Date.now()+60000).toISOString(),{revision:{hypothesisId:'H-1',status:'QUALIFIED',proposedStatus:'WEAKENED'}})
+  state=await (await workspace(root).request('/workspace/'+id)).json() as any
+  assert.equal(state.followUpOpen,false)
+  assert.equal(state.closed,true)
+ }finally{rmSync(root,{recursive:true,force:true})}
+})

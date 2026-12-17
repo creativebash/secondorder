@@ -30,11 +30,12 @@ Test the selected claim against its frozen falsification criterion. Keep the ori
 Classify what each external observation actually measures in outcomeKind. A single score (LEVEL), a gap (DIFFERENCE), a TREND, a THRESHOLD and the location of a maximum (PEAK_LOCATION) are distinct. An absolute length and a fraction of a model window are different scales unless the conversion is established. Testing a peak requires a sweep on that scale. Non-replication or lack of recovery alone cannot establish a contradiction.
 Only a DIRECT external CONTRADICTS item may have outcome INCOMPATIBLE. For that item copy the exact satisfied criterion from the selected hypothesis's falsificationCriteria into metFalsifier. State the measured incompatible outcome and how it satisfies the falsifier in incompatibleOutcome. Otherwise use null for both fields. Cite a passage that states the result. For a compound legacy claim distinguish the clauses in changedBecause and identify exactly which prediction was tested. Give an actionable nextTest measuring the original outcome under controlled conditions. Explain uncertainty in words.`
 
-export function decodeVerdict(v:z.infer<typeof verdict>){
+export function decodeVerdict(v:z.infer<typeof verdict>,offset:{observations?:number;comparisons?:number}={}){
+ const base=offset.observations??0, comparisonBase=offset.comparisons??0
  const {reused,external,comparison,limitations,...rest}=v
- const observations=external.map((e,i)=>({id:'O2-'+(i+1),statement:e.statement,kind:e.kind,anchors:[e.source],lineage:{kind:'UNKNOWN',dataset:null,relatedDocumentIds:[],explanation:e.lineageAssessment},measurement:null,conditions:[{name:e.condition,label:e.condition,value:e.conditionValue,unit:null,missingReason:null,anchor:e.source}]}))
+ const observations=external.map((e,i)=>({id:'O2-'+(base+i+1),statement:e.statement,kind:e.kind,anchors:[e.source],lineage:{kind:'UNKNOWN',dataset:null,relatedDocumentIds:[],explanation:e.lineageAssessment},measurement:null,conditions:[{name:e.condition,label:e.condition,value:e.conditionValue,unit:null,missingReason:null,anchor:e.source}]}))
  const evidence=[...reused,...external.map((e,i)=>({observationId:observations[i].id,relation:e.relation,rationale:e.rationale,semanticSupport:e.semanticSupport}))]
  const observationIds=[...new Set(evidence.map(e=>e.observationId))]
- const comparisons=observationIds.length>=2?[{...comparison,id:'C2-1',observationIds}]:[]
+ const comparisons=observationIds.length>=2?[{...comparison,id:'C2-'+(comparisonBase+1),observationIds}]:[]
  return second.parse({observations,comparisons,limitations,revisions:[{...rest,evidence,comparisonIds:comparisons.map(c=>c.id)}]})
 }

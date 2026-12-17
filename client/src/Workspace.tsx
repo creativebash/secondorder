@@ -2,24 +2,30 @@ import {ReportHeader,Sources} from './Showcase.tsx'
 import React,{useEffect,useState} from 'react'
 import {streamedSearchAngles,type SearchIntent} from './streaming.ts'
 import {wordDiff} from '../../shared/src/diff.ts'
+import {studyDossierMarkdown} from './dossier.ts'
+import {day,duration as formatDuration,fmt,label,short,stamp} from './format.ts'
 
-type Entry={queries?:{query:string}[];seq:number;kind:string;message:string;at:string;delta?:string;usage?:{inputTokens:number;outputTokens:number;reasoningTokens?:number|null};reasoningEffort?:string;errorCode?:string;responseStatus?:string;incompleteReason?:string;incompleteReasonInferred?:boolean;maxOutputTokens?:number;validationIssues?:{path:string;code:string}[];result?:any}
-type Run={id:string;order?:number;stage:string;created:string;selection?:string[];events:Entry[]}
-type Paper={id:string;title:string;abstract?:string;authors?:string[];intent?:string;searchMode?:'AND'|'OR'}
+type Entry={queries?:{query:string}[];seq:number;kind:string;message:string;at:string;delta?:string;usage?:{inputTokens:number;outputTokens:number;reasoningTokens?:number|null};reasoningEffort?:string;errorCode?:string;responseStatus?:string;incompleteReason?:string;incompleteReasonInferred?:boolean;maxOutputTokens?:number;model?:string;startedAt?:string;endedAt?:string;requestSha256?:string;promptSha256?:string;schemaSha256?:string;attempt?:number;latencyMs?:number;validationIssues?:{path:string;code:string}[];result?:any}
+type Run={id:string;order?:number;stage:string;created:string;terms?:string;selection?:string[];events:Entry[]}
+type Paper={id:string;title:string;abstract?:string;authors?:string[];intent?:string;searchMode?:'AND'|'OR';triage?:{verdict:string;comparability:string;lineage:string;role:string;reason:string}}
 type Prepared={documents:{id:string;tokens:number;pages:number}[];manifest?:string;estimatedInputTokens?:number;ready:boolean;rejected:string[]}
-type Study={id:string;title:string;question:string;originalQuestion?:string;questionHistory?:{question:string;source:string;at:string;proposalJobId?:string}[];papers:string[];status:string;finished?:boolean;runs:Run[];options:Paper[];order:number;limit:number;closed:boolean;blocked:boolean;retryable:boolean;retryKind?:'SCHEMA_VALIDATION'|'OUTPUT_LIMIT'|'TRANSPORT_UNKNOWN'|'CHALLENGE_SETUP';retryInfo?:{inputTokens:number;outputTokens:number;previousOutputLimit:number;nextOutputLimit:number;incompleteReasonInferred:boolean};prepared?:Prepared;chosenHypothesisId?:string;choiceLocked?:boolean;discovery?:{findings:Finding[];evidence:Citation[]}}
+type Study={id:string;title:string;question:string;originalQuestion?:string;questionHistory?:{question:string;source:string;at:string;proposalJobId?:string}[];papers:string[];status:string;finished?:boolean;runs:Run[];options:Paper[];order:number;limit:number;closed:boolean;blocked:boolean;retryable:boolean;retryKind?:'SCHEMA_VALIDATION'|'OUTPUT_LIMIT'|'TRANSPORT_UNKNOWN'|'CHALLENGE_SETUP';retryInfo?:{inputTokens:number;outputTokens:number;previousOutputLimit:number;nextOutputLimit:number;incompleteReasonInferred:boolean};prepared?:Prepared;chosenHypothesisId?:string;choiceLocked?:boolean;discovery?:{findings:Finding[];evidence:Citation[]};notes?:Note[];noteTargets?:string[];triageSummary?:string;followUpOpen?:boolean}
+type Note={id:string;targetId:string;kind:'NOTE'|'OPEN_QUESTION'|'REVIEW';outcome?:'ACCEPTED'|'QUALIFIED'|'REJECTED';text:string;at:string}
 const terminal=['FAILED','COMPLETED','CANCELLED','INTERRUPTED']
 const plain=(value?:string)=>value?value.charAt(0)+value.slice(1).toLowerCase().replaceAll('_',' '):''
+const triageLabel=(value:string)=>({DIRECT_TEST:'Direct test',RELATED_CONTEXT:'Related context',REVIEW_OR_THEORY:'Review or theory',DUPLICATE_OR_SAME_WORK:'Duplicate or same work',IRRELEVANT:'Irrelevant'}[value]??plain(value))
 const hypothesis=(id?:string)=>id?'Hypothesis '+id.replace(/^H-/,''):'Order 1 finding'
+const countBy=(values:string[])=>values.reduce<Record<string,number>>((counts,value)=>(counts[value]=(counts[value]??0)+1,counts),{})
 
-const stageTitle=(stage:string)=>({suggest:'Search planning',search:'arXiv search',refine:'Question refinement',prepare:'Paper preparation',discover:'Order 1 · corpus review',challenge:'Order 2 · evidence review'}[stage]??stage)
+const stageTitle=(stage:string)=>({suggest:'Search planning',search:'arXiv search',refine:'Question refinement',prepare:'Paper preparation',discover:'Order 1 · corpus review',challenge:'Order 2 · evidence review',triage:'Candidate triage'}[stage]??stage)
 const stageOpening=(stage:string)=>({
  suggest:'I’ll shape a few distinct search angles from your question, then check them against arXiv.',
  search:'I’m checking arXiv for papers that match the search terms you provided.',
  refine:'I’m asking Savant to clarify the question using the selected papers’ titles and abstracts.',
  prepare:'I’m checking the selected papers, their reuse licenses and full-text extraction.',
  discover:'I’m reading the selected papers together to identify evidence relevant to your question.',
- challenge:'I’m checking the frozen finding against the selected external papers.'
+ challenge:'I’m checking the frozen finding against the selected external papers.',
+ triage:'I’m comparing candidate titles and abstracts with the frozen finding.'
 }[stage]??'I’m working through this research step.')
 const intentLabel=(intent:SearchIntent)=>({PRIMARY:'Research question',SUPPORT:'Look for supporting evidence',DISCONFIRM:'Look for conflicting evidence'}[intent])
 function eventNarrative(run:Run,event:Entry):string|null{
@@ -30,6 +36,7 @@ function eventNarrative(run:Run,event:Entry):string|null{
   if(run.stage==='refine')return 'I’m asking Savant to propose a focused question from selected paper metadata.'
   if(run.stage==='discover')return 'Savant is reviewing the complete selected corpus.'
   if(run.stage==='challenge')return 'Savant is reassessing the frozen finding against the selected evidence.'
+  if(run.stage==='triage')return 'Savant is classifying the selected candidates against the frozen finding.'
   return 'Savant is working on this step.'
  }
  if(event.kind==='WAITING'&&event.message.includes('arXiv request failed'))return 'One arXiv request failed, so I’m retrying it once.'
@@ -139,7 +146,7 @@ function EvidenceList({items,label}:{items:Citation[];label:string}){
  if(!items.length)return null
  return <details className="findingSources">
   <summary>{label} ({items.length})</summary>
-  {items.map((item,i)=><details key={i}>
+  {items.map((item,i)=><details key={i} id={'evidence-'+item.id}>
    <summary>{item.statement}</summary>
    <blockquote>“{item.quote}”</blockquote>
    {/^arxiv:\d{4}\.\d{4,5}v\d+$/.test(item.paper)&&<a href={'https://arxiv.org/pdf/'+item.paper.slice(6)+'#page='+item.page} target="_blank" rel="noreferrer">{item.paper} · p. {item.page} ↗</a>}
@@ -173,7 +180,7 @@ function Findings({findings,evidence,papers,onChallenge,locked}:{findings:Findin
   </div>
   <div className="findingCards">
    {[...findings].sort((a,b)=>Number(b.selected)-Number(a.selected)).map(f=>
-    <article key={f.id} className={f.selected?'chosenFinding':''}>
+    <article key={f.id} id={'finding-'+f.id} className={f.selected?'chosenFinding':''}>
      <small>{hypothesis(f.id)} · {f.selected?'Selected for challenge':'Model proposal'}</small>
      <h3>{f.title}</h3>
      <p>{f.claim}</p>
@@ -304,13 +311,158 @@ function ClaimDiff({finding,revision,assessment}:{finding?:Finding;revision:any;
  </details>
 }
 
-function CompletedReport({study,activity,activityLink}:{study:Study;activity:React.ReactNode;activityLink:boolean}){
+function Glance({assessment,findings,observations,primary,external,pages,model,completedAt}:{
+ assessment:string;findings:number;observations:number;primary:number;external:number
+ pages?:number;model?:string;completedAt?:string
+}){
+ return <div className="glance" aria-label="Study at a glance">
+  <span className="glanceVerdict">{label(assessment)}</span>
+  <span>{findings} {findings===1?'finding':'findings'}</span>
+  <span>{observations} cited observations</span>
+  <span>{primary} + {external} papers</span>
+  {pages!==undefined&&<span>{fmt(pages)} pages</span>}
+  {model&&<span>{model}</span>}
+  {completedAt&&<span>Completed {day(completedAt)}</span>}
+ </div>
+}
+
+function FindingIndex({findings,evidence,publishedStatus,jump}:{
+ findings:Finding[];evidence:Citation[];publishedStatus?:string;jump:(tab:number,id:string)=>void
+}){
+ const counts=new Map(findings.map(finding=>[finding.id,0]))
+ for(const item of evidence){
+  const match=/^O1-(\d+)-\d+$/.exec(item.id)
+  const id=match?'H-'+match[1]:''
+  if(counts.has(id))counts.set(id,(counts.get(id)??0)+1)
+ }
+ return <nav className="findingIndex" aria-label="Findings">
+  {findings.map(finding=><button key={finding.id} onClick={()=>jump(1,'finding-'+finding.id)}>
+   <small>{hypothesis(finding.id)} · {counts.get(finding.id)??0} observations{finding.selected?' · challenged in Order 2':''}{finding.selected&&publishedStatus?' · '+label(publishedStatus):''}</small>
+   <span>{finding.title}</span>
+  </button>)}
+ </nav>
+}
+
+type ManifestRow={order:number;manifest?:string;at?:string;documents?:number}
+function SearchAudit({study,manifests}:{study:Study;manifests:ManifestRow[]}){
+ const runs=study.runs.filter(run=>run.stage==='suggest'||run.stage==='search')
+ if(!runs.length&&!manifests.some(row=>row.manifest))return null
+ const entries=runs.map(run=>{
+  const done=run.events.filter(event=>event.kind==='COMPLETED').at(-1)?.result
+  const failed=run.events.find(event=>['FAILED','SEARCH_FAILED','ERROR'].includes(event.kind)||event.errorCode)
+  const queries:any[]=run.stage==='suggest'?(done?.queries??[]):[{intent:'KEYWORD',query:run.terms||'no terms',rationale:'Direct arXiv keyword search.'}]
+  return {run,queries,candidates:done?.candidates?.length,error:failed?.message}
+ }).filter(entry=>entry.queries.length||entry.error)
+ const unique=new Map(entries.flatMap(entry=>entry.queries).map(query=>[String(query.intent)+'|'+query.query,query]))
+ const intents=countBy([...unique.values()].map(query=>query.intent))
+ return <details className="searchAudit">
+  <summary>Search record · {unique.size} unique queries · {intents.SUPPORT??0} support, {intents.DISCONFIRM??0} disconfirm</summary>
+  <p>Every Savant-proposed and keyword search in this study, oldest first. Paper counts belong to the whole run, not to one query. The search is bounded; a null result is a limitation, not proof that no counterexample exists.</p>
+  {entries.map(({run,queries,candidates,error})=><div className="auditRun" key={run.id}>
+   <small>{stamp(run.events.at(-1)?.at??run.created)} · {stageTitle(run.stage)} · {candidates!==undefined?`${candidates} papers added`:'no papers added'}{error?' · '+error:''}</small>
+   <ul>{queries.map((query,index)=><li key={index}>
+    <b>{String(query.intent??'').toLowerCase()}</b> <span>{query.query}</span>
+    {query.rationale&&<p>{query.rationale}</p>}
+    <a href={'https://arxiv.org/search/?query='+encodeURIComponent(query.query)+'&searchtype=all'} target="_blank" rel="noreferrer">Search arXiv ↗</a>
+   </li>)}</ul>
+  </div>)}
+  {manifests.some(row=>row.manifest)&&<p>Frozen corpus manifests: {manifests.filter(row=>row.manifest).map(row=><span key={row.order}>Order {row.order} <code title={row.manifest}>{short(row.manifest!)}</code>{row.documents!==undefined?` (${row.documents} papers)`:''}{row.at?` prepared ${stamp(row.at)}`:''}; </span>)}</p>}
+ </details>
+}
+
+function ReviewRequests({reviews,usageEvents,study,manifests}:{
+ reviews:Run[];usageEvents:(Entry|undefined)[];study:Study;manifests:ManifestRow[]
+}){
+ return <section>
+  <h2>Two completed reviews</h2>
+  <p>Order 1 read the primary corpus. Order 2 reread it with the external papers and the frozen finding. Subquadratic reported the token counts below for the two completed reviews.</p>
+  <div className="requestGrid">{reviews.map((run,index)=>{
+   const receipt=usageEvents[index],usage=receipt?.usage
+   return <article key={run.id}>
+    <small>ORDER {index+1}　/　{run.selection?.length??0} PAPERS IN REQUEST</small>
+    <h2>{usage?fmt(usage.inputTokens):'Usage unavailable'}</h2><p>measured input tokens</p>
+    <dl>
+     <div><dt>Model</dt><dd>{receipt?.model??'Not recorded'}</dd></div>
+     <div><dt>Reasoning effort</dt><dd>{receipt?.reasoningEffort??'Not recorded'}</dd></div>
+     <div><dt>Output tokens</dt><dd>{usage?fmt(usage.outputTokens):'Not recorded'}</dd></div>
+     <div><dt>Duration</dt><dd>{receipt?.startedAt&&receipt?.endedAt?formatDuration(receipt.startedAt,receipt.endedAt):'Not recorded'}</dd></div>
+    </dl>
+    {(receipt?.startedAt||receipt?.requestSha256)&&<details className="receipt"><summary>Receipt</summary><dl>
+     {receipt.startedAt&&<div><dt>Started</dt><dd>{stamp(receipt.startedAt)}</dd></div>}
+     {receipt.endedAt&&<div><dt>Ended</dt><dd>{stamp(receipt.endedAt)}</dd></div>}
+     {receipt.requestSha256&&<div><dt>Request SHA-256</dt><dd><code title={receipt.requestSha256}>{short(receipt.requestSha256)}</code></dd></div>}
+     {receipt.promptSha256&&<div><dt>Prompt SHA-256</dt><dd><code title={receipt.promptSha256}>{short(receipt.promptSha256)}</code></dd></div>}
+     {receipt.schemaSha256&&<div><dt>Schema SHA-256</dt><dd><code title={receipt.schemaSha256}>{short(receipt.schemaSha256)}</code></dd></div>}
+    </dl></details>}
+   </article>
+  })}</div>
+  <div className="auditNote"><b>What these counts show</b><p>They record the amount of text sent in each successful request. They do not measure answer accuracy, prove that every token was used equally, or establish a safe context limit.</p></div>
+  <SearchAudit study={study} manifests={manifests}/>
+ </section>
+}
+
+const receipt=(event:Entry|undefined,label:string,papers?:number)=>event?.usage
+ ?{label,papers,usage:{...event.usage,model:event.model,startedAt:event.startedAt,endedAt:event.endedAt,reasoningEffort:event.reasoningEffort,requestSha256:event.requestSha256,promptSha256:event.promptSha256,schemaSha256:event.schemaSha256}}
+ :{label,papers}
+
+function StudyNotes({notes,targets,onSave}:{notes:Note[];targets:string[];onSave:(input:{targetId:string;kind:Note['kind'];outcome?:Note['outcome'];text:string})=>Promise<void>}){
+ const [kind,setKind]=useState<Note['kind']>('NOTE')
+ const [busy,setBusy]=useState(false)
+ const open=notes.filter(note=>note.kind==='OPEN_QUESTION')
+ const reviews=notes.filter(note=>note.kind==='REVIEW')
+ const plain=notes.filter(note=>note.kind==='NOTE')
+ const when=(iso:string)=>new Date(iso).toLocaleDateString('en-GB',{day:'numeric',month:'short'})
+ async function submit(event:React.FormEvent<HTMLFormElement>){
+  event.preventDefault()
+  const form=event.currentTarget,data=new FormData(form)
+  setBusy(true)
+  try{
+   await onSave({targetId:String(data.get('targetId')),kind,text:String(data.get('text')),...(kind==='REVIEW'?{outcome:String(data.get('outcome')) as Note['outcome']}:{})})
+   form.reset();setKind('NOTE')
+  }finally{setBusy(false)}
+ }
+ const row=(note:Note)=><li key={note.id}>
+  <b>{note.targetId}</b>{note.outcome&&<span className={'reviewOutcome '+note.outcome.toLowerCase()}>{note.outcome.toLowerCase()}</span>}
+  <span>{note.text}</span><time>{when(note.at)}</time>
+ </li>
+ return <section className="studyNotes">
+  <h2>Open questions and notes</h2>
+  {open.length?<ul className="openQuestions">{open.map(row)}</ul>:<p>No open questions recorded yet. Add one below to keep what still needs investigation with the dossier.</p>}
+  {notes.length>0&&<details className="noteHistory"><summary>All notes and reviews ({notes.length})</summary>
+   {reviews.length>0&&<><h3>Reviews</h3><ul>{reviews.map(row)}</ul></>}
+   {open.length>0&&<><h3>Open questions</h3><ul>{open.map(row)}</ul></>}
+   {plain.length>0&&<><h3>Notes</h3><ul>{plain.map(row)}</ul></>}
+  </details>}
+  <form className="noteForm" onSubmit={submit}>
+   <label>Attach to<select name="targetId" defaultValue="dossier">{targets.map(target=><option key={target}>{target}</option>)}</select></label>
+   <label>Kind<select value={kind} onChange={event=>setKind(event.target.value as Note['kind'])}>
+    <option value="NOTE">Note</option><option value="OPEN_QUESTION">Open question</option><option value="REVIEW">Review</option>
+   </select></label>
+   {kind==='REVIEW'&&<label>Outcome<select name="outcome"><option>ACCEPTED</option><option>QUALIFIED</option><option>REJECTED</option></select></label>}
+   <label className="noteText">Text<textarea name="text" rows={2} required maxLength={4000} placeholder={kind==='REVIEW'?'Why do you accept, qualify or reject this item?':'What should be checked, kept or investigated next?'}/></label>
+   <button disabled={busy}>Save {kind==='REVIEW'?'review':'note'}</button>
+  </form>
+ </section>
+}
+
+function CompletedReport({study,activity,activityLink,onSaveNote,onFollowUp}:{study:Study;activity:React.ReactNode;activityLink:boolean;onSaveNote:(input:{targetId:string;kind:Note['kind'];outcome?:Note['outcome'];text:string})=>Promise<void>;onFollowUp:()=>void}){
  const [tab,show]=useState(activityLink?2:0)
+ const [focus,setFocus]=useState<{id:string;n:number}>()
+ useEffect(()=>{
+  if(!focus)return
+  const element=document.getElementById(focus.id)
+  if(!element)return
+  element.scrollIntoView({block:'center'})
+  element.classList.add('flash')
+  const timer=setTimeout(()=>element.classList.remove('flash'),1800)
+  return ()=>{clearTimeout(timer);element.classList.remove('flash')}
+ },[focus,tab])
  const completed=study.runs.filter(run=>run.events.at(-1)?.kind==='COMPLETED')
  const first=completed.find(run=>run.stage==='discover')
- const second=completed.find(run=>run.stage==='challenge')
+ const second=completed.filter(run=>run.stage==='challenge').at(-1)
  if(!first||!second)return <main className="study"><p role="alert">The review records are incomplete.</p>{activity}</main>
  const reviews=[first,second]
+ const challengeRuns=completed.filter(run=>run.stage==='challenge')
  const [discovery,final]=reviews.map(run=>run.events.at(-1)!.result)
  const rev=final.revision
  const review=reviewedOutcome(final)
@@ -324,32 +476,65 @@ function CompletedReport({study,activity,activityLink}:{study:Study;activity:Rea
    return {id,title:doc?.title??id,pages:doc?.pages,role:index?'EXTERNAL':'PRIMARY',url:'https://arxiv.org/abs/'+id,license:doc?.licenseUrl?.startsWith('https://creativecommons.org/')?doc.licenseUrl:undefined}
   })
  })
- const usage=reviews.map(run=>run.events.find(e=>e.usage)?.usage)
+ const usageEvents=reviews.map(run=>run.events.find(event=>event.usage))
+ const usage=usageEvents.map(event=>event?.usage)
+ const model=usageEvents.find(event=>event?.model)?.model
+ const completedAt=usageEvents[1]?.endedAt??reviews[1].events.at(-1)?.at
+ const pages=sources.length&&sources.every(paper=>paper.pages!==undefined)?sources.reduce((total,paper)=>total+paper.pages!,0):undefined
+ const manifests=reviews.map((run,index)=>{
+  const preparation=completed.slice(0,completed.indexOf(run)).reverse().find(candidate=>candidate.stage==='prepare'&&candidate.events.at(-1)?.result?.order===index+1)
+  const result=preparation?.events.at(-1)?.result
+  return {order:index+1,manifest:result?.manifest,at:preparation?.events.at(-1)?.at,documents:result?.documents?.length}
+ })
  const selected=discovery.findings.find((f:Finding)=>f.id===(rev.hypothesisId??study.chosenHypothesisId))??discovery.findings.find((f:Finding)=>f.selected)
  const nextTest=review.nextTest??rev.nextTest?.setup
  const dossierEvidence=[...new Map([...discovery.evidence,...final.evidence].map((item:Citation)=>[item.id,{...item,paper:item.paper.replace(/^arxiv:/,'')}])).values()]
+ const findings=study.chosenHypothesisId?discovery.findings.map((finding:Finding)=>({...finding,selected:finding.id===study.chosenHypothesisId})):discovery.findings
+ const order2Evidence=final.evidence.filter((item:Citation)=>!discovery.evidence.some((prior:Citation)=>prior.id===item.id))
+ const markdown=studyDossierMarkdown({
+  study:{id:study.id,title:study.title,question:study.question},
+  assessment,summary,warnings,revision:rev,comparison:final.comparison,
+  findings,evidence:discovery.evidence,order2Evidence,sources,
+  receipts:[
+   receipt(usageEvents[0],'Order 1',reviews[0].selection?.length),
+   receipt(usageEvents[1],'Order 2',reviews[1].selection?.length)
+  ],
+  completedAt,nextTest,falsificationCriteria:final.falsificationCriteria,notes:study.notes??[]
+ })
+ const jump=(target:number,id:string)=>{show(target);setFocus(current=>({id,n:(current?.n??0)+1}))}
  return <main className="study workView caseView">
   <ReportHeader title={study.title} question={study.question} tab={tab} show={show}
    primary={reviews[0].selection?.length??study.papers.length} external={reviews[1].selection?.length??0}
-   pages={sources.length&&sources.every(p=>p.pages!==undefined)?sources.reduce((n,p)=>n+p.pages!,0):undefined}
+   pages={pages}
    tokens={usage[0]&&usage[1]?usage[0].inputTokens+usage[1].inputTokens:undefined}
-   download={{...final,question:study.question,assessment,warnings,review:{...review,nextTest}}}/>
+   download={{...final,question:study.question,assessment,warnings,review:{...review,nextTest},notes:study.notes??[]}}
+   markdown={markdown} recordedAt={completedAt} model={model}/>
   {tab===0?<section>
    <div className="outcome"><small>SECONDORDER REVIEW</small><h2>{assessment}</h2>
     <p>{summary}</p>
     {rev.proposedStatus&&rev.proposedStatus!==assessment&&<p className="statusAdjustment"><b>Savant proposed {String(rev.proposedStatus).toLowerCase()}</b>. Published as {assessment.toLowerCase()} after source and comparability checks.</p>}
    </div>
+   <Glance assessment={assessment} findings={findings.length} observations={dossierEvidence.length}
+    primary={reviews[0].selection?.length??study.papers.length} external={reviews[1].selection?.length??0}
+    pages={pages} model={model} completedAt={completedAt}/>
+   <FindingIndex findings={findings} evidence={discovery.evidence} publishedStatus={assessment} jump={jump}/>
    <div className="pair">
     <article><small>{hypothesis(selected?.id)} · ORDER 1</small><h2>Initial finding</h2><p>{selected?.claim}</p>
      {final.falsificationCriteria?.length>0&&<><h3>What would count against it</h3>
       {final.falsificationCriteria.map((criterion:string,i:number)=><p key={i}>{criterion}</p>)}</>}
-     <button onClick={()=>show(1)}>Inspect the evidence →</button></article>
+     <button onClick={()=>selected?jump(1,'finding-'+selected.id):show(1)}>Inspect the evidence →</button></article>
     <article><small>ORDER 2 · {comparability}</small><h2>What the challenge found</h2>
      {additional.length?<ul>{additional.map(o=><li key={o.id}>{o.statement} <small>{o.id}</small></li>)}</ul>:<p>No external observation with a matching source passage is linked to this finding.</p>}
      {final.comparison?.explanation&&<p>{final.comparison.explanation}</p>}
     </article>
    </div>
    <ClaimDiff finding={selected} revision={rev} assessment={assessment}/>
+   {challengeRuns.length>1&&<details className="challengeHistory"><summary>{challengeRuns.length} Order 2 revisions</summary><ol>
+    {challengeRuns.map((run,index)=>{
+     const revision=run.events.at(-1)?.result?.revision
+     return <li key={run.id}><b>Revision {index+1}</b> · {new Date(run.created).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'})} · {plain(revision?.proposedStatus)} → {plain(revision?.status??'INCONCLUSIVE')}</li>
+    })}
+   </ol></details>}
    <article>
     <h2>{warnings.length?'Why the evidence is inconclusive':'How the evidence compares'}</h2>
     {warnings.some(w=>w!==summary)&&<ul>{warnings.filter(w=>w!==summary).map(w=><li key={w}>{w}</li>)}</ul>}
@@ -363,20 +548,19 @@ function CompletedReport({study,activity,activityLink}:{study:Study;activity:Rea
     </details>)}
    </article>
    {nextTest&&<><h2>What would resolve the question?</h2><p>{nextTest}</p></>}
+   <div className="followUpAction">
+    <button onClick={onFollowUp}>Reopen for a follow-up challenge</button>
+    <small>Add papers in the workspace, prepare them, then run Order 2 again. The frozen finding and this revision stay on record.</small>
+   </div>
+   <StudyNotes notes={study.notes??[]} targets={study.noteTargets??['dossier']} onSave={onSaveNote}/>
   </section>:tab===1?<>
    <EvidenceSummary items={[...discovery.evidence,...final.evidence]}/>
-   <Findings findings={study.chosenHypothesisId?discovery.findings.map((f:Finding)=>({...f,selected:f.id===study.chosenHypothesisId})):discovery.findings} papers={study.papers} evidence={discovery.evidence}/>
-   <EvidenceList items={final.evidence.filter((item:Citation)=>!discovery.evidence.some((prior:Citation)=>prior.id===item.id))} label="Order 2 evidence"/>
-  </>:tab===2?<section>
-   <h2>Review requests</h2><p>The summary counts the two completed reviews. Other requests and failed attempts appear in the activity log.</p>
-   <div className="reviewUsage" aria-label="Measured request usage">
-    {reviews.map((run,i)=><div className="reviewUsageRow" key={run.id}>
-     <strong>{stageTitle(run.stage)}</strong>
-     <span>{usage[i]?<>{usage[i].inputTokens.toLocaleString()}<small>input tokens</small></>:'Usage unavailable'}</span>
-    </div>)}
-   </div>
+   <Findings findings={findings} papers={study.papers} evidence={discovery.evidence}/>
+   <EvidenceList items={order2Evidence} label="Order 2 evidence"/>
+  </>:tab===2?<>
+   <ReviewRequests reviews={reviews} usageEvents={usageEvents} study={study} manifests={manifests}/>
    {activity}
-  </section>:<Sources papers={sources} evidence={dossierEvidence}/>}
+  </>:<Sources papers={sources} evidence={dossierEvidence} jump={jump}/>}
  </main>
 }
 
@@ -439,7 +623,7 @@ export function Workspace({initial,newStudy,activityLink}:{initial?:string,newSt
  const [library,setLibrary]=useState<{live:boolean;sessionCap?:number;studies:Summary[]}>()
  const [study,setStudy]=useState<Study>(),[error,warn]=useState(''),[busy,setBusy]=useState(false)
  const [selection,select]=useState<string[]>([])
- const [terms,setTerms]=useState(''),[onlySelected,filterSelected]=useState(false)
+ const [terms,setTerms]=useState(''),[onlySelected,filterSelected]=useState(false),[triageFilter,filterTriage]=useState('')
  useEffect(()=>{void perform(()=>refresh(initial))},[])
  function preparedSelection(current:Study){
   return current.prepared?.documents.map(d=>d.id)??(current.order===1?current.papers:[])
@@ -451,7 +635,7 @@ export function Workspace({initial,newStudy,activityLink}:{initial?:string,newSt
  async function refresh(id?:string){
   const data=await request('workspace')
   const current=id?await request('workspace/'+id):undefined
-  setLibrary(data);setStudy(current);filterSelected(false);select(current?preparedSelection(current):[]);setTerms("")
+  setLibrary(data);setStudy(current);filterSelected(false);filterTriage('');select(current?preparedSelection(current):[]);setTerms("")
  }
  const activityHeading=React.useRef<HTMLHeadingElement>(null)
  useEffect(()=>{
@@ -518,15 +702,16 @@ export function Workspace({initial,newStudy,activityLink}:{initial?:string,newSt
  },[active?.id])
  const results=study?.runs.flatMap(r=>r.events.filter(e=>e.result).map(e=>e.result))??[]
  const discovery=study?.discovery??results.find(r=>r.findings)
- const rev=study?.runs.find(run=>run.stage==='challenge'&&run.events.at(-1)?.kind==='COMPLETED')?.events.at(-1)?.result?.revision
+ const rev=study?.runs.filter(run=>run.stage==='challenge'&&run.events.at(-1)?.kind==='COMPLETED').at(-1)?.events.at(-1)?.result?.revision
  const prepared=study?.prepared
  const same=!!prepared?.ready&&selection.length===prepared.documents.length&&prepared.documents.every(d=>selection.includes(d.id))
- const step=rev?5:study?.chosenHypothesisId?4:study?.order===2?3:same?2:selection.length>=2?1:0
+ const step=rev?(study?.followUpOpen?4:5):study?.chosenHypothesisId?4:study?.order===2?3:same?2:selection.length>=2?1:0
  const estimate=prepared?.estimatedInputTokens??0
  const lastPreparation=[...(study?.runs??[])].reverse().find(r=>r.stage==='prepare')
  const lastStageRun=[...(study?.runs??[])].reverse().find(r=>['discover','challenge'].includes(r.stage)&&r.events.at(-1)?.kind==='COMPLETED')
  const preparedRejections=prepared?.rejected??[]
  const selectableOptions=study?.options.filter(c=>!prepared?.rejected?.includes(c.id))??[]
+ const hasTriage=study?.options.some(c=>c.triage)??false
  const preparedIds=new Set(prepared?.documents.map(d=>d.id)??[])
  const newSelectionCount=selection.filter(id=>!preparedIds.has(id)).length
  const locked=busy||!!active
@@ -544,7 +729,7 @@ export function Workspace({initial,newStudy,activityLink}:{initial?:string,newSt
  function launch(stage:string,keywords=terms.trim(),prepareMode:'append'|'recheck'='recheck'){
   if(!study)return
   void perform(async()=>{
-   const {jobId}=await request('jobs','POST',{studyId:study.id,stage,selection:['prepare','refine'].includes(stage)?selection:['discover','challenge'].includes(stage)?prepared?.documents.map(d=>d.id):[],...(stage==='search'?{terms:keywords}:{}),...(stage==='prepare'?{prepareMode}:{})})
+   const {jobId}=await request('jobs','POST',{studyId:study.id,stage,selection:['prepare','refine','triage'].includes(stage)?selection:['discover','challenge'].includes(stage)?prepared?.documents.map(d=>d.id):[],...(stage==='search'?{terms:keywords}:{}),...(stage==='prepare'?{prepareMode}:{})})
    const current=await request('workspace/'+study.id)
    setStudy(current)
    if(stage==='search'||stage==='suggest')filterSelected(false)
@@ -557,6 +742,26 @@ export function Workspace({initial,newStudy,activityLink}:{initial?:string,newSt
    await request('workspace/'+study.id+'/choice','POST',{hypothesisId:id})
    setStudy(await request('workspace/'+study.id))
   })
+ }
+ async function addNote(input:{targetId:string;kind:Note['kind'];outcome?:Note['outcome'];text:string}){
+  if(!study)return
+  await request('workspace/'+study.id+'/notes','POST',input)
+  setStudy(await request('workspace/'+study.id))
+ }
+ async function startFollowUp(){
+  if(!study)return
+  await request('workspace/'+study.id+'/follow-up','POST')
+  setStudy(await request('workspace/'+study.id))
+ }
+ async function closeFollowUp(){
+  if(!study)return
+  await request('workspace/'+study.id+'/follow-up','DELETE')
+  setStudy(await request('workspace/'+study.id))
+ }
+ function applyShortlist(){
+  if(!study)return
+  const suggested=study.options.filter(c=>c.triage&&c.triage.role!=='NEITHER'&&!preparedIds.has(c.id)).map(c=>c.id)
+  select([...new Set([...selection,...suggested])].slice(0,study.limit))
  }
  function saveQuestion(question:string,proposalJobId?:string){
   if(!study)return
@@ -623,7 +828,7 @@ export function Workspace({initial,newStudy,activityLink}:{initial?:string,newSt
  </>
  return <div className="shell operator">
  <Header local page="workspace" busy={busy} onChange={updated=>setLibrary(current=>current&&{...current,...updated})}/>
- {study&&rev?<>{error&&<div role="alert">{error}</div>}<CompletedReport activityLink={activityLink} study={study} activity={activity}/></>:<div className="study workView">
+ {study&&rev&&!study.followUpOpen?<>{error&&<div role="alert">{error}</div>}<CompletedReport activityLink={activityLink} study={study} activity={activity} onSaveNote={addNote} onFollowUp={()=>perform(startFollowUp)}/></>:<div className="study workView">
  {error&&<p role="alert">{error}</p>}
  {!library?<p>{error?<button onClick={()=>perform(()=>refresh())}>Retry</button>:'Opening your workspace…'}</p>:newStudy?<form onSubmit={e=>{
   e.preventDefault()
@@ -673,6 +878,11 @@ export function Workspace({initial,newStudy,activityLink}:{initial?:string,newSt
    ?<p>The request had already been dispatched, so its usage is unknown and may still count toward your limit. Nothing from it was accepted.</p>
    :<p>Nothing from it was accepted.</p>}
   <p>You can add or prepare papers below and run again when ready.</p>
+ </aside>}
+ {study.followUpOpen&&<aside className="retryNotice followUpNotice" role="status">
+  <strong>Follow-up challenge open.</strong>
+  <p>Add papers, prepare them, then run Order 2 again. The frozen finding and earlier revisions stay on record.</p>
+  <button className="secondary" disabled={busy} onClick={()=>perform(closeFollowUp)}>Close follow-up</button>
  </aside>}
  {refinementResult?.proposal&&<aside className="questionProposal" aria-labelledby="question-proposal-title">
   <small>SAVANT QUESTION PROPOSAL · TITLES AND ABSTRACTS ONLY</small>
@@ -743,6 +953,19 @@ export function Workspace({initial,newStudy,activityLink}:{initial?:string,newSt
  {active&&['search','suggest'].includes(active.stage)?<p role="status">Searching for new papers… {elapsed}s</p>:unavailable?<p role="alert">arXiv was unavailable. Your papers are saved. Retry a search below without using Savant.</p>:recentSearch?.events.some(e=>e.errorCode==='TRANSPORT')?<p role="alert">Savant could not finish the request. Search arXiv directly using keywords.</p>:recentSearch?.events.at(-1)?.result?.candidates&&<p role="status">Last search added {recentSearch.events.at(-1)?.result.candidates.length} papers.</p>}
  {savedTerms.size>0&&<div className="savedSearch"><strong>Continue on arXiv</strong><small>Choose a previous search to fetch the next page or retry a failed request. No model tokens required.</small>
  {Array.from(savedTerms).map(q=><button key={q} disabled={locked} onClick={()=>launch('search',q)}>{q} →</button>)}</div>}
+ {study.order===2&&study.options.length>0&&<div className="triageBar">
+  <button disabled={locked||!library.live||!selection.length} onClick={()=>launch('triage')}>Ask Savant to triage {selection.length===1?'1 selected paper':selection.length+' selected papers'}</button>
+  <select aria-label="Filter by Savant triage" value={triageFilter} onChange={event=>filterTriage(event.target.value)}>
+   <option value="">All Savant verdicts</option>
+   <option value="DIRECT_TEST">Direct test</option>
+   <option value="RELATED_CONTEXT">Related context</option>
+   <option value="REVIEW_OR_THEORY">Review or theory</option>
+   <option value="DUPLICATE_OR_SAME_WORK">Duplicate or same work</option>
+   <option value="IRRELEVANT">Irrelevant</option>
+  </select>
+  {hasTriage&&<button disabled={locked} onClick={applyShortlist}>Apply suggested shortlist</button>}
+  <small>Savant reads titles and abstracts only. It proposes; you still choose which papers enter Order 2.{study.triageSummary?' '+study.triageSummary:''}</small>
+ </div>}
  {study.options.length>0&&<>
  <div className="selectionBar"><strong>{selection.length} / {study.limit} selected · {study.options.length} found</strong>
  <button disabled={locked} onClick={()=>select([...new Set([...selection,...selectableOptions.map(c=>c.id)])].slice(0,study.limit))}>{selectableOptions.length>study.limit?'Fill to limit':'Select all eligible'}</button>
@@ -750,12 +973,17 @@ export function Workspace({initial,newStudy,activityLink}:{initial?:string,newSt
  <button aria-pressed={onlySelected} onClick={()=>filterSelected(!onlySelected)}>{onlySelected?'Show all papers':'Show selected'}</button></div>
  <div className="refineQuestionAction"><button className="secondary" disabled={locked||!library.live||!questionCanChange||selection.length<2} onClick={()=>launch('refine')}>Refine question with Savant</button><small>Savant reviews selected titles and abstracts only. You choose whether to use its suggestion; the request uses API quota.</small></div>
  {preparedRejections.length>0&&<p className="preparationNote" role="status">Latest preparation: {prepared?.documents.length??0} of {lastPreparation?.selection?.length??prepared?.documents.length??0} selected papers were ready; {preparedRejections.length} were excluded. Open Paper preparation in Research activity for the reasons. Fill to limit skips papers already excluded in that preparation.</p>}
- <div className="papers">{study.options.filter(c=>!onlySelected||selection.includes(c.id)).map(c=>{
+ <div className="papers">{study.options.filter(c=>!onlySelected||selection.includes(c.id)).filter(c=>!triageFilter||c.triage?.verdict===triageFilter).map(c=>{
   const item=prepared?.documents.find(d=>d.id===c.id)
   return <div key={c.id} className={selection.includes(c.id)?'chosen':''}>
   <label><input type="checkbox" checked={selection.includes(c.id)} disabled={locked||preparedIds.has(c.id)||(!selection.includes(c.id)&&selection.length>=study.limit)} onChange={e=>select(e.target.checked?[...selection,c.id]:selection.filter(k=>k!==c.id))}/>{c.title}</label>
   <small>{c.intent}{c.searchMode==='OR'?' · broader search match':''} · {c.authors?.slice(0,3).join(', ')} {c.authors&&c.authors.length>3?'et al.':''}</small>
   <a href={'https://arxiv.org/abs/'+c.id} target="_blank" rel="noreferrer">{c.id} ↗</a>
+  {c.triage&&<div className={'triageBadge '+c.triage.verdict.toLowerCase()}>
+   <b>{triageLabel(c.triage.verdict)}</b>
+   <span>{c.triage.reason}</span>
+   <small>{plain(c.triage.comparability)} comparability · {plain(c.triage.lineage)} lineage · suggested {c.triage.role.toLowerCase()}</small>
+  </div>}
   {item&&<span>{item.pages} pages · ~{item.tokens.toLocaleString()} tokens</span>}
   {preparedRejections.includes(c.id)&&<span>Excluded in latest preparation · select to retry</span>}
   {c.abstract&&<details><summary>Abstract</summary><p>{c.abstract}</p></details>}

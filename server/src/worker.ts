@@ -3,11 +3,12 @@ import {acquire} from './acquire.ts'
 import {build,pack} from './corpus.ts'
 import {read,corpus,preview,call,selectedHypothesis} from './live.ts'
 import {instructions,linkedWire} from './prompts/linked.ts'
-import {hash,save,now} from '../../shared/src/core.ts'
+import {hash,save,now,replace} from '../../shared/src/core.ts'
 import {checkedInstructions,reviewWire} from './prompts/revision.ts'
 import {findPapers,candidates} from './papers.ts'
 import {paperSearchPrompt,paperSearchSchema} from './paper-search.ts'
 import {questionRefinementPrompt,questionRefinementSchema} from './question-refinement.ts'
+import {triagePrompt,triageSchema} from './triage.ts'
 import {progress} from './progress.ts'
 
 const disconnect=()=>process.kill(process.pid,'SIGTERM')
@@ -75,6 +76,21 @@ async function run(){
   const found=candidates(log)
   progress('STAGE',found.length+' new papers found')
   return {order,candidates:found,queries:searches}
+ }
+ if(stage==='triage'){
+  const snapshot=read(discoveryDir+'/order1.json')
+  const chosen=selectedHypothesis(snapshot)
+  if(!chosen)throw Error('finding')
+  const known=candidates(logs())
+  const selected=selection.map((id:string)=>known.find((paper:any)=>paper.id===id)??{id,title:id,abstract:''})
+  const A=selected.map((paper:any)=>({id:paper.id,title:String(paper.title??paper.id).slice(0,500),abstract:String(paper.abstract??'').slice(0,1800)}))
+  progress('STAGE','Asking Savant to triage '+A.length+' candidate papers against the frozen finding.')
+  const response=await call('PAPER_TRIAGE',triagePrompt,{title:chosen.title,claim:chosen.claim,scope:chosen.scope,criteria:chosen.falsificationCriteria,A},triageSchema,[])
+  const output=response.output
+  if(new Set(output.assessments.map(assessment=>assessment.id)).size!==output.assessments.length)throw Error('duplicate triage ids')
+  if(output.assessments.some(assessment=>!selection.includes(assessment.id)))throw Error('Triage referenced a paper outside the selection.')
+  progress('VALIDATION','Checked triage references against the selected candidate set.')
+  return {order:2,...output}
  }
  if(stage==='prepare'){
   const base=prepareMode==='append'&&baseManifest?corpus(baseManifest):[]
@@ -154,7 +170,13 @@ async function run(){
  const {hash:digest,...snapshot}=read(discoveryDir+'/order1.json')
  if(hash(snapshot)!==digest)throw Error('freeze')
  if(existsSync(discoveryDir+'/search-final.json')){
-  if(read(discoveryDir+'/search-final.json').digest!==digest)throw Error('freeze')
+  const existing=read(discoveryDir+'/search-final.json')
+  if(existing.digest!==digest)throw Error('freeze')
+  const searchLog=logs()
+  if(existing.log.length!==searchLog.length){
+   replace(discoveryDir+'/search-final-'+hash(existing).slice(0,12)+'.json',existing)
+   replace(discoveryDir+'/search-final.json',{digest,log:searchLog})
+  }
  }else save(discoveryDir+'/search-final.json',{digest,log:logs()})
  progress('STAGE','External corpus frozen · reassessing the selected claim')
  args(id,manifest,workerJobId)

@@ -2,18 +2,10 @@ import React,{useEffect,useState} from 'react'
 import data from './context-window.json' with {type:'json'}
 import split from './split-check.json' with {type:'json'}
 import {wordDiff} from '../../shared/src/diff.ts'
+import {day,duration,fmt,label,short,stamp} from './format.ts'
 import './showcase.css'
 
-const fmt=(n:number)=>n.toLocaleString('en-US')
-const label=(value:string)=>value.charAt(0)+value.slice(1).toLowerCase().replaceAll('_',' ')
 const findingLabel=(id:string)=>'Hypothesis '+id.replace(/^H-/,'')
-const day=(iso:string)=>new Date(iso).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'})
-const stamp=(iso:string)=>new Date(iso).toLocaleString('en-GB',{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'})
-const duration=(from:string,to:string)=>{
- const seconds=Math.max(0,Math.round((Date.parse(to)-Date.parse(from))/1000))
- return seconds>=60?Math.floor(seconds/60)+'m '+(seconds%60)+'s':seconds+'s'
-}
-const short=(value:string,length=14)=>value.slice(0,length)+'…'
 const countBy=(values:string[])=>values.reduce<Record<string,number>>((counts,value)=>(counts[value]=(counts[value]??0)+1,counts),{})
 
 const primaryCount=data.papers.filter(p=>p.role==='PRIMARY').length
@@ -406,7 +398,7 @@ export function ReportHeader({title,question,primary,external,pages,tokens,tab,s
    {pages!==undefined&&<span>{fmt(pages)} extracted pages</span>}
    {tokens!==undefined&&<span>{fmt(tokens)} input tokens across both reviews</span>}
   </div>
-  {(recordedAt||model)&&<p className="reportMeta">{model&&<>Model <b>{model}</b> by </>}<a href="https://subq.ai" target="_blank" rel="noreferrer">Subquadratic ↗</a>{recordedAt&&<> · Recorded <time dateTime={recordedAt}>{day(recordedAt)}</time></>} · Human review pending</p>}
+  {(recordedAt||model)&&<p className="reportMeta">{model&&<>Model <b>{model}</b> by </>}<a href="https://subq.ai" target="_blank" rel="noreferrer">Subquadratic ↗</a>{recordedAt&&<> · {recorded?'Recorded':'Completed'} <time dateTime={recordedAt}>{day(recordedAt)}</time></>} · Human review pending</p>}
   <div className="switch">{tabs.map((name,index)=><button key={name} aria-pressed={tab===index} onClick={()=>show(index)}>{name}</button>)}</div>
  </>
 }

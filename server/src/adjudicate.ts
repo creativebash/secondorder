@@ -11,6 +11,7 @@ const [id,b,attemptId]=process.argv.slice(2)
 if(!/^[a-f0-9-]{36}$/.test(id))throw Error('id')
 if(!/^[a-f0-9-]{36}$/.test(attemptId))throw Error('attempt id')
 const dir='data/runs/'+id
+const prior=existsSync(dir+'/dossier.json')?read(dir+'/dossier.json'):null
 const {hash:digest,...snapshot}=read(dir+'/order1.json')
 const question=snapshot.question
 if(!question)throw Error("Missing frozen question")
@@ -25,9 +26,9 @@ const externalRecord={b,digest,searchHash:hash(search),chosenHypothesisId:chosen
 save(dir+'/external-attempts/'+attemptId+'.json',externalRecord)
 replace(dir+'/external.json',externalRecord)
 const result=await call('ORDER2',checkedInstructions,{A:pack(A),B:pack(B),question,snapshot:frozen},reviewWire,[snapshot.corpusId,b])
-const output=decodeVerdict(result.output)
+const output=decodeVerdict(result.output,{observations:(prior?.observations??[]).filter((o:any)=>o.id.startsWith('O2-')).length,comparisons:(prior?.comparisons??[]).filter((c:any)=>c.id.startsWith('C2-')).length})
 const {observations,revisions,comparisons}=output
-const known=new Set([...snapshot.observations,...snapshot.comparisons].map(i=>i.id))
+const known=new Set([...snapshot.observations,...snapshot.comparisons,...(prior?.observations??[]),...(prior?.comparisons??[])].map((i:any)=>i.id))
 for(const x of [...observations,...comparisons]){
  if(known.has(x.id))throw Error('duplicate')
  known.add(x.id)
@@ -63,5 +64,6 @@ if(failure)reasons.push(failure)
 const proposal={...rev,proposedStatus:rev.status,expectedOutcomeKind:original.outcomeKind??null,checks,validationReasons:reasons}
 const review=reviewedOutcome({revision:proposal,comparison:comparisons[0],falsificationCriteria:original.falsificationCriteria})
 const revision={...proposal,status:review.assessment,validationReasons:review.warnings,reviewedComparability:review.comparability}
+if(prior)replace(dir+'/dossier-'+((prior.receiptIds??[])[1]??hash(prior).slice(0,12))+'.json',prior)
 save(dir+'/dossier.json',{kind:'REAL',status:'PARTIAL',review:'MODEL_ONLY',question,digest,b,receiptIds:[id,result.id],createdAt:now(),...output,observations:enriched,revisions:[revision]})
 console.log(revision.status,revision.validationReasons)

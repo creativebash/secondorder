@@ -14,7 +14,8 @@ import {MAX_EXTERNAL_PAPERS,MAX_OUTPUT_TOKENS,MAX_PRIMARY_PAPERS,MAX_REQUEST_INP
 const uuid=z.uuid()
 const paper=z.string().regex(/^\d{4}\.\d{4,5}v[1-9]\d{0,3}$/)
 const draft=z.strictObject({title:z.string().trim().min(1).max(180),question:z.string().trim().min(1).max(2000),papers:z.array(paper).max(MAX_PRIMARY_PAPERS).default([])})
-const command=z.strictObject({studyId:uuid,stage:z.enum(['search','suggest','refine','prepare','discover','challenge']),terms:z.string().trim().regex(/^[a-zA-Z0-9][a-zA-Z0-9 -]{1,119}$/).optional(),selection:z.array(paper).max(MAX_PRIMARY_PAPERS).default([]),prepareMode:z.enum(['append','recheck']).optional()})
+const command=z.strictObject({studyId:uuid,stage:z.enum(['search','suggest','refine','prepare','discover','challenge','triage']),terms:z.string().trim().regex(/^[a-zA-Z0-9][a-zA-Z0-9 -]{1,119}$/).optional(),selection:z.array(paper).max(MAX_PRIMARY_PAPERS).default([]),prepareMode:z.enum(['append','recheck']).optional()})
+const noteInput=z.strictObject({targetId:z.string().trim().min(1).max(120).default('dossier'),kind:z.enum(['NOTE','OPEN_QUESTION','REVIEW']),outcome:z.enum(['ACCEPTED','QUALIFIED','REJECTED']).optional(),text:z.string().trim().min(1).max(4000)})
 const read=(path:string)=>JSON.parse(readFileSync(path,'utf8'))
 const dirs=(path:string)=>existsSync(path)?readdirSync(path,{withFileTypes:true}).filter(d=>d.isDirectory()&&uuid.safeParse(d.name).success).map(d=>d.name):[]
 const terminal=new Set(['COMPLETED','FAILED','CANCELLED','INTERRUPTED'])
@@ -67,7 +68,9 @@ export function workspace(root=resolve('data/workspace')){
    const incompleteReason=receipt.incompleteReason??(inferredOutputLimit?'max_output_tokens':undefined)
    const responseStatus=receipt.providerStatus??(receipt.status==='INCOMPLETE'?'incomplete':undefined)
    const errorCode=receipt.errorCode==='INVALID_RESPONSE'&&incompleteReason==='max_output_tokens'?'OUTPUT_LIMIT':event.errorCode
-   return {...event,usage,responseStatus,incompleteReason,incompleteReasonInferred:!!inferredOutputLimit,maxOutputTokens,errorCode}
+   return {...event,usage,responseStatus,incompleteReason,incompleteReasonInferred:!!inferredOutputLimit,maxOutputTokens,errorCode,
+    model:receipt.model,startedAt:receipt.startedAt,endedAt:receipt.endedAt,attempt:receipt.attempt,latencyMs:receipt.latencyMs,
+    requestSha256:receipt.requestSha256,promptSha256:receipt.promptSha256,schemaSha256:receipt.schemaSha256}
   })}))
   const draft=read(root+'/'+id+'/draft.json')
   const questionRecord=existsSync(root+'/'+id+'/question-history.json')?read(root+'/'+id+'/question-history.json'):null
@@ -127,6 +130,13 @@ export function workspace(root=resolve('data/workspace')){
   const canRetry=schemaRetryable||!!outputLimitFailure||!!ambiguousChallengeFailure||!!challengeFailedBeforeDispatch
   const blocked=!!latestAttempt&&dispatched&&lastKind!=='COMPLETED'&&lastKind!=='CANCELLED'&&!canRetry
   const choice=existsSync(root+'/'+id+'/choice.json')?read(root+'/'+id+'/choice.json'):undefined
+  const notesPath=root+'/'+id+'/notes.json'
+  const notes=existsSync(notesPath)?read(notesPath):[]
+  const noteTargets=['dossier',...new Set<string>(results.flatMap(result=>[
+   ...(result.findings??[]).map((f:any)=>f.id),
+   ...(result.evidence??[]).map((e:any)=>e.id),
+   ...(result.observations??[]).map((o:any)=>o.id)
+  ]))]
   const challengeable=(findingId:string)=>validationCandidates.some((candidate:any)=>candidate.id===findingId&&Array.isArray(candidate.reasons)&&candidate.reasons.length===0)
   const chosen=discovery?(choice&&choice.runId===frozenRunId&&discovery.findings?.some((f:any)=>f.id===choice.hypothesisId)&&challengeable(choice.hypothesisId)?choice.hypothesisId:discovery.findings?.find((f:any)=>f.selected&&challengeable(f.id))?.id):undefined
   const findings=discovery?.findings?.map((f:any)=>{
@@ -136,12 +146,26 @@ export function workspace(root=resolve('data/workspace')){
   })
   const noFindings=!!discovery&&!discovery.findings?.length
   const choiceLocked=results.some(r=>r.stage==='challenge'||(r.stage==='prepare'&&r.order===2))
-  const closed=blocked||results.some(r=>r.stage==='challenge')||noFindings||(!!discovery&&!chosen)
+  const followUpPath=root+'/'+id+'/follow-up.json'
+  const followUp=existsSync(followUpPath)?read(followUpPath):null
+  const challengeRuns=runs.filter(r=>r.stage==='challenge')
+  const followUpRun=followUp?challengeRuns.find(r=>r.created>=followUp.at):undefined
+  const followUpOpen=!!followUp&&!(followUpRun&&followUpRun.events.at(-1)?.kind==='COMPLETED')
+  const challengeCommitted=challengeRuns.some(r=>r.events.at(-1)?.kind==='COMPLETED')
+  const closed=blocked||(challengeCommitted&&!followUpOpen)||noFindings||(!!discovery&&!chosen)
   const limit=order===1?MAX_PRIMARY_PAPERS:MAX_EXTERNAL_PAPERS
+  const options=Array.from(pool.values())
+  const triageRuns=results.filter(r=>r.stage==='triage')
+  if(triageRuns.length){
+   const latest=new Map<string,any>()
+   for(const result of triageRuns)for(const assessment of result.assessments??[])latest.set(assessment.id,assessment)
+   for(const option of options){const assessment=latest.get(option.id);if(assessment)option.triage=assessment}
+  }
+  const triageSummary=triageRuns.at(-1)?.summary
   return {...draft,question,originalQuestion:draft.question,questionHistory:questionRecord?.versions??[],papers,runs,order,limit,closed,blocked,retryable:canRetry,
    retryKind:schemaFailure?'SCHEMA_VALIDATION':outputLimitFailure?'OUTPUT_LIMIT':ambiguousChallengeFailure?'TRANSPORT_UNKNOWN':challengeFailedBeforeDispatch?'CHALLENGE_SETUP':undefined,
    retryInfo:outputLimitFailure?{inputTokens:usage!.inputTokens,outputTokens:usage!.outputTokens,previousOutputLimit,nextOutputLimit:MAX_OUTPUT_TOKENS,incompleteReasonInferred:!!latestUsage?.incompleteReasonInferred}:undefined,
-   prepared,discovery:discovery?{...discovery,runId:frozenRunId,findings}:undefined,chosenHypothesisId:chosen,choiceLocked,options:Array.from(pool.values())}
+   notes,noteTargets,triageSummary,followUpOpen,prepared,discovery:discovery?{...discovery,runId:frozenRunId,findings}:undefined,chosenHypothesisId:chosen,choiceLocked,options}
  }
  api.use('*',async(c,next)=>{
   const host=c.req.header('host')??new URL(c.req.url).host
@@ -232,6 +256,38 @@ export function workspace(root=resolve('data/workspace')){
   replace(root+'/'+id+'/choice.json',{runId:study.discovery.runId,hypothesisId:parsed.data.hypothesisId,at:now()})
   return c.json({chosenHypothesisId:parsed.data.hypothesisId})
  })
+ api.post('/workspace/:id/notes',async c=>{
+  const id=c.req.param('id')
+  if(!dirs(root).includes(id))return c.json({error:'Study unavailable'},404)
+  const parsed=noteInput.safeParse(await c.req.json().catch(()=>null))
+  if(!parsed.success)return c.json({error:'Write a note up to 4,000 characters.'},422)
+  const {targetId,kind,outcome,text}=parsed.data
+  if(kind==='REVIEW'&&!outcome)return c.json({error:'Choose a review outcome.'},422)
+  if(outcome&&kind!=='REVIEW')return c.json({error:'Outcomes apply only to reviews.'},422)
+  const study=state(id)
+  if(!study.noteTargets.includes(targetId))return c.json({error:'Attach the note to the dossier, a finding or an observation.'},422)
+  const notesPath=root+'/'+id+'/notes.json'
+  const notes=existsSync(notesPath)?read(notesPath):[]
+  const note={id:randomUUID(),targetId,kind,...(outcome?{outcome}:{}),text,at:now()}
+  replace(notesPath,[...notes,note])
+  return c.json(note,201)
+ })
+ api.post('/workspace/:id/follow-up',c=>{
+  const id=c.req.param('id')
+  if(!dirs(root).includes(id))return c.json({error:'Study unavailable'},404)
+  if(active&&jobs.get(active.id)?.studyId===id)return c.json({error:'Wait for the current study step to finish.'},409)
+  const study=state(id)
+  if(!study.discovery||!study.chosenHypothesisId)return c.json({error:'Choose a finding before a follow-up challenge.'},409)
+  if(!study.runs.some((run:any)=>run.stage==='challenge'&&run.events.at(-1)?.kind==='COMPLETED'))return c.json({error:'Complete an Order 2 review before a follow-up.'},409)
+  replace(root+'/'+id+'/follow-up.json',{at:now()})
+  return c.json({followUpOpen:true},201)
+ })
+ api.delete('/workspace/:id/follow-up',c=>{
+  const id=c.req.param('id')
+  if(!dirs(root).includes(id))return c.json({error:'Study unavailable'},404)
+  rmSync(root+'/'+id+'/follow-up.json',{force:true})
+  return c.json({followUpOpen:false})
+ })
  api.delete('/workspace/:id',c=>{
   const id=c.req.param('id')
   if(!dirs(root).includes(id))return c.json({error:'Study unavailable'},404)
@@ -251,9 +307,13 @@ export function workspace(root=resolve('data/workspace')){
   const study=state(studyId)
   const {order,options,prepared,discovery}=study
   if(study.closed)return c.json({error:'This investigation is closed.'},409)
-  const inference=['discover','challenge','suggest','refine'].includes(stage)
+  const inference=['discover','challenge','suggest','refine','triage'].includes(stage)
   if(inference&&!enabled())return c.json({error:'Live inference disabled'},503)
   if(stage==='search'&&!parsed.data.terms)return c.json({error:'Enter search keywords.'},422)
+  if(stage==='triage'){
+   if(order!==2||!discovery||!study.chosenHypothesisId)return c.json({error:'Triage is available after Order 1 and a selected finding.'},409)
+   if(!selection.length||selection.length>MAX_PRIMARY_PAPERS||new Set(selection.map(work)).size!==selection.length||selection.some(k=>!options.some((c:any)=>c.id===k)))return c.json({error:'Choose candidate papers to triage.'},422)
+  }
   if(stage==='prepare'){
    if(!selection.length)selection.push(...(order===1?study.papers:[]))
    if(selection.length<(order===1?2:1)||selection.length>study.limit||new Set(selection.map(work)).size!==selection.length||selection.some(k=>!options.some((c:{id:string})=>c.id===k)))return c.json({error:'Check the number and origin of your selected papers.'},422)

@@ -201,3 +201,48 @@
 .operator .cancelledNotice{max-width:960px;margin:20px 0 24px;border-left:4px solid #8a9a92;background:#f8faf8}
 .operator .cancelledNotice strong{display:block;margin-bottom:6px}
 .operator .cancelledNotice p{margin:8px 0}
+.studyNotes{margin-top:26px;padding:18px;border:1px solid #d6e0da;border-radius:10px;background:#fbfcfa}
+.studyNotes h2{font-size:clamp(22px,2vw,28px);margin:0 0 10px}
+.studyNotes h3{font-size:15px;margin:14px 0 4px}
+.studyNotes>p{font-size:13px;color:#5a6f66}
+.openQuestions{margin:8px 0 14px;padding-left:5px;list-style:none;display:grid;gap:8px}
+.openQuestions li{display:flex;flex-wrap:wrap;gap:4px 9px;align-items:baseline;padding:9px 11px;border-left:3px solid #b58a48;background:#fbf6ec;border-radius:0 6px 6px 0;font-size:13px;line-height:1.5;color:#4f4330}
+.openQuestions b{font:10px 'DM Mono',monospace;color:#7a5b2c}
+.openQuestions time{margin-left:auto;font:10px 'DM Mono',monospace;color:#8a7a63}
+.noteHistory{margin:10px 0}
+.noteHistory summary{cursor:pointer;font-weight:600;color:#28594e;font-size:13px}
+.noteHistory ul{margin:4px 0 0;padding-left:5px;list-style:none;display:grid;gap:5px}
+.noteHistory li{display:flex;flex-wrap:wrap;gap:3px 8px;font-size:12px;line-height:1.5;color:#4d6259;border-bottom:1px solid #e7ede9;padding:5px 0}
+.noteHistory li b{font:9px 'DM Mono',monospace;color:#5d7a6f}
+.noteHistory li time{margin-left:auto;font:9px 'DM Mono',monospace;color:#82918a}
+.reviewOutcome{font:9px 'DM Mono',monospace;text-transform:uppercase;padding:2px 5px;border-radius:3px;background:#e8f1eb;color:#416e59}
+.reviewOutcome.rejected{background:#f8e7e1;color:#84422c}
+.reviewOutcome.qualified{background:#fbf4e7;color:#7a5b2c}
+.noteForm{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;margin-top:12px}
+.noteForm label{display:grid;gap:4px;font:10px 'DM Mono',monospace;letter-spacing:.4px;color:#627a70;text-transform:uppercase}
+.noteForm select,.noteForm textarea{padding:8px 9px;border:1px solid #c9d8d0;border-radius:6px;background:#fff;color:#29483f;font:13px/1.45 system-ui}
+.noteForm .noteText{flex:1 1 100%;display:grid}
+.noteForm textarea{resize:vertical;min-height:52px}
+.noteForm button{padding:9px 14px;border:1px solid #236155;border-radius:6px;background:#193c40;color:#fff;font-size:13px}
+.noteForm button:disabled{opacity:.55}
+@media(max-width:760px){.noteForm{flex-direction:column;align-items:stretch}.noteForm label{width:100%}}
+.triageBar{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;margin:12px 0 16px;padding:12px 14px;border:1px solid #d6e0da;border-radius:9px;background:#f7faf7}
+.triageBar small{flex:1 1 100%;font-size:11px;line-height:1.5;color:#6b7d75}
+.triageBar select{padding:8px 9px;border:1px solid #c9d8d0;border-radius:6px;background:#fff;font-size:12px;color:#29483f}
+.triageBadge{display:grid;gap:2px;margin-top:6px;padding:7px 9px;border-left:3px solid #9fb5a9;background:#f7f9f7;border-radius:0 5px 5px 0;font-size:12px;line-height:1.45;color:#4d6259}
+.triageBadge b{font:9px 'DM Mono',monospace;text-transform:uppercase;letter-spacing:.4px;color:#416e59}
+.triageBadge small{font:9px 'DM Mono',monospace;color:#75867e}
+.triageBadge.direct_test{border-left-color:#2f7a55;background:#f0f7f2}
+.triageBadge.irrelevant,.triageBadge.duplicate_or_same_work{border-left-color:#b58a48;background:#fbf6ec}
+.triageBadge.review_or_theory{border-left-color:#8a9a92}
+.triageBadge.related_context{border-left-color:#7c9cbf}
+.followUpAction{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;margin:18px 0}
+.followUpAction small{flex:1 1 100%;color:#6b7d75;font-size:12px;line-height:1.5}
+.challengeHistory{margin:16px 0;padding:12px 14px;border:1px solid #d9e3dd;border-radius:9px;background:#fafbf8}
+.challengeHistory summary{cursor:pointer;color:#28594e;font-weight:600;font-size:13px}
+.challengeHistory ol{margin:9px 0 0;padding-left:20px}
+.challengeHistory li{margin:5px 0;font-size:12px;color:#4d6259}
+.challengeHistory b{font:10px 'DM Mono',monospace;color:#416e59}
+.operator .followUpNotice{border-left:4px solid #7d9c8d;background:#f6faf7}
+.operator .followUpNotice strong{display:block;margin-bottom:6px}
+.operator .followUpNotice p{margin:8px 0}

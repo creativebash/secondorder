@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {reviewedOutcome} from '../shared/src/review.ts'
 import {format} from '../server/src/live.ts'
-import {reviewWire} from '../server/src/prompts/revision.ts'
+import {reviewWire,decodeVerdict} from '../server/src/prompts/revision.ts'
 import {linkedWire} from '../server/src/prompts/linked.ts'
 
 const primary={observationId:'O1-1-1',relation:'SUPPORTS',semanticSupport:'DIRECT'}
@@ -43,4 +43,23 @@ test('provider schemas require an outcome for the finding and a comparison per e
  assert.ok(item.required.includes('check'))
  assert.ok(item.properties.check.required.includes('dimensions'))
  assert.ok(item.properties.check.properties.dimensions.required.includes('metric_definition'))
+})
+
+test('a follow-up challenge numbers new observations and comparisons after the prior revision',()=>{
+ const source={documentId:'arxiv:2401.10001v1',blockId:'p0001',quote:'a short verbatim quote'}
+ const fact={source,statement:'The model reports a lower accuracy at longer inputs.',kind:'REPORTED_CLAIM' as const,condition:'context_length',conditionValue:'32K',
+  lineage:{kind:'UNKNOWN' as const,dataset:null,relatedDocumentIds:[],explanation:'Separate paper.'},relation:'SUPPORTS' as const,semanticSupport:'DIRECT' as const,rationale:'Reports the frozen outcome.'}
+ const check={outcomeKind:'LEVEL' as const,primaryId:'O1-1-1',dimensions:{task:'MATCHED' as const,metric_definition:'MATCHED' as const,protocol:'MATCHED' as const,model:'UNKNOWN' as const,context_length:'DIFFERENT' as const,evidence_position:'NOT_APPLICABLE' as const,other_controls:'UNKNOWN' as const},outcome:'NOT_TESTED' as const,metFalsifier:null,incompatibleOutcome:null}
+ const verdict={reused:[{observationId:'O1-1-1',relation:'SUPPORTS' as const,semanticSupport:'DIRECT' as const,rationale:'Same finding.'}],
+  external:[{...fact,lineageAssessment:'Separate paper with its own benchmark.',check}],
+  comparison:{status:'CONDITIONAL' as const,materialConditionNames:['context_length' as const],explanation:'Different length scale.'},
+  limitations:['Small set.'],hypothesisId:'H-1',status:'INCONCLUSIVE' as const,revisedClaim:'Narrower claim.',revisedScope:'Same task.',changedBecause:'Different length scale.',
+  noveltyAssessment:'NOT_ASSESSED' as const,residualUncertainty:'Few papers.',nextTest:{question:'Does it hold?',setup:'Run a matched sweep.',controlledVariables:['model'],outcomeThatChangesVerdict:'A matched counterexample.'}}
+ const first=decodeVerdict(verdict)
+ assert.equal(first.observations[0].id,'O2-1')
+ assert.equal(first.comparisons[0].id,'C2-1')
+ const second=decodeVerdict(verdict,{observations:3,comparisons:1})
+ assert.equal(second.observations[0].id,'O2-4')
+ assert.equal(second.comparisons[0].id,'C2-2')
+ assert.equal(second.revisions[0].evidence.find(e=>e.observationId==='O2-4')?.relation,'SUPPORTS')
 })

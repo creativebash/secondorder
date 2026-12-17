@@ -261,6 +261,14 @@
 .searchAudit td small{display:block;color:#9a6a3e}
 .searchAudit time{font:9px 'DM Mono',monospace;color:#75867e;white-space:nowrap}
 .searchAudit code{font:10px 'DM Mono',monospace;background:#f0f4f1;padding:2px 4px;border-radius:3px}
+.auditRun{margin:12px 0;padding:10px 0;border-top:1px solid #e4ebe6}
+.auditRun:first-of-type{border-top:0}
+.auditRun>small{display:block;font:10px 'DM Mono',monospace;color:#5d776d;margin-bottom:6px}
+.auditRun ul{margin:0;padding-left:16px}
+.auditRun li{margin:7px 0;font-size:12px;line-height:1.45;color:#4b625a}
+.auditRun li b{font:9px 'DM Mono',monospace;text-transform:uppercase;color:#52766a;margin-right:4px}
+.auditRun li p{margin:3px 0;color:#6c8078}
+.auditRun li a{font-size:10px;color:#39695e}
 .receipt{margin-top:12px}
 .receipt summary{cursor:pointer;font:10px 'DM Mono',monospace;letter-spacing:.4px;color:#52766a;text-transform:uppercase}
 .receipt dl{margin:8px 0 0}
