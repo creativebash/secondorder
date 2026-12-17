@@ -45,6 +45,10 @@ In a fresh request, Savant read all 129 papers alongside the frozen finding. Sec
 
 The report links seven observations to their source pages. Human review is pending. The token counts measure the input Savant received. They do not establish how much of its own context window Savant used effectively.
 
+The Belief Diff keeps the original claim verbatim beside the revision: a deterministic word-level diff, the status change, scope, Savant's explanation, validation notes and what remains uncertain.
+
+![Belief Diff showing the frozen finding, the revised claim with word-level changes, scope, Savant's explanation, validation notes and remaining uncertainty](docs/belief-diff.png)
+
 ### Would a split input have done the same job?
 
 We measured this offline on the exact 129-paper corpus. The corpus was chunked at paragraph boundaries (~800 estimated tokens), ranked with BM25 using the study question plus the frozen finding, and filled to a fixed window. Then we checked whether the pages Savant actually cited were inside that window.
