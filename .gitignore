@@ -31,6 +31,9 @@ __pycache__/
 .DS_Store
 Thumbs.db
 
+# Local launch film, source recordings, narration models and renders
+/product-video/
+
 # Private submission drafts and internal project planning
 /private/
 /docs/entry.md
